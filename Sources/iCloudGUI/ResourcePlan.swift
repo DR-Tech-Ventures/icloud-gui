@@ -127,20 +127,82 @@ func applySuffix(_ filename: String, _ suffix: String) -> String {
 enum FolderLayout: String, CaseIterable, Identifiable {
     case dateFolders   // 2024/2024-03-15/IMG_1234.HEIC
     case flat          // IMG_1234.HEIC
+    case albumFolders  // Albums/Summer Trip/IMG_1234.HEIC
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .dateFolders: return "Date folders"
         case .flat: return "One folder"
+        case .albumFolders: return "Album folders"
         }
     }
-    var detail: String {
+    /// True when a path depends on which albums an asset belongs to, so the caller
+    /// has to build the membership index before it can plan any filenames.
+    var needsAlbumIndex: Bool { self == .albumFolders }
+}
+
+/// Where photos that are in no album land under the album layout.
+///
+/// Most of a real library is in no album, so this is the bulk of the tree rather than
+/// an edge case, and the two answers suit different destinations. At the top level the
+/// backup reads as the date-foldered tree it mostly is, with album folders beside it --
+/// which is also what a NAS photo indexer pointed at the root expects to walk. Behind
+/// one `No Album` folder, the album folders are the first thing you see and everything
+/// uncurated is out of the way.
+enum UnfiledPlacement: String, CaseIterable, Identifiable {
+    case dateFolders   // 2024/2024-03-15/IMG_1234.HEIC
+    case ownFolder     // No Album/2024/2024-03-15/IMG_1234.HEIC
+
+    var id: String { rawValue }
+    var title: String {
         switch self {
-        case .dateFolders: return "2024/2024-03-15/IMG_1234.HEIC"
-        case .flat: return "IMG_1234.HEIC — everything in the destination folder"
+        case .dateFolders: return "Date folders at the top level"
+        case .ownFolder: return "A \"\(AlbumFolder.none)\" folder"
         }
     }
+}
+
+/// Which albums one asset belongs to, split by kind because they do not mix on disk:
+/// shared albums hold Apple's downscaled copies, so filing them beside full-resolution
+/// originals would quietly produce a folder of 2048px photos that looks like a backup.
+struct AlbumPlacement: Equatable {
+    var mine: [String] = []
+    var shared: [String] = []
+
+    var isEmpty: Bool { mine.isEmpty && shared.isEmpty }
+
+    /// Every album name, for Finder tags, where the distinction does not apply.
+    var allNames: [String] { mine + shared }
+}
+
+/// Top-level folders the album layout writes into.
+enum AlbumFolder {
+    static let mine = "Albums"
+    static let shared = "Shared Albums"
+    /// Assets in no album at all, when the user asks for them to be kept apart;
+    /// see `UnfiledPlacement`. Date-foldered underneath either way, because on a real
+    /// library this is most of them -- a flat folder here would be 30,000 files deep.
+    static let none = "No Album"
+}
+
+/// Directories one asset's files go in under the album layout, in a stable order.
+///
+/// Album titles are user text and go on disk, so they are sanitized exactly like
+/// filenames: an album called "Trip 9/12" must not write into a "Trip 9" subfolder.
+/// Duplicates are dropped because two albums really can share a title, and the same
+/// path written twice would collide and come out as "IMG_1234 (2).HEIC".
+func albumDirectories(for placement: AlbumPlacement) -> [String] {
+    var seen = Set<String>()
+    var out: [String] = []
+    for (parent, names) in [(AlbumFolder.mine, placement.mine),
+                            (AlbumFolder.shared, placement.shared)] {
+        for name in names {
+            let path = "\(parent)/\(sanitizeFilename(name))"
+            if seen.insert(path).inserted { out.append(path) }
+        }
+    }
+    return out
 }
 
 /// Prefix for filenames when the user asks for it. Roughly 8% of a real library comes
@@ -168,24 +230,65 @@ private let folderFormatter: DateFormatter = {
 /// which is what some NAS photo indexers expect. Same-name collisions are far more
 /// likely when flat, and are resolved by `uniqueURL` plus the ledger, which records
 /// the name actually used so repeat runs stay stable.
+///
+/// For `.albumFolders` this returns the one path that does not depend on album
+/// membership: where an asset in no album goes. Anything that knows an asset's albums
+/// wants `relativePaths`, which is the only function that can return more than one path.
 func relativePath(creationDate: Date?,
                   filename: String,
                   role: ResourceRole,
                   layout: FolderLayout,
-                  datePrefix: Bool = false) -> String {
+                  datePrefix: Bool = false,
+                  unfiled: UnfiledPlacement = .dateFolders) -> String {
     var name = applySuffix(sanitizeFilename(filename), role.filenameSuffix)
     if datePrefix, let creationDate {
         let stamp = filePrefixFormatter.string(from: creationDate)
         // Never double-stamp a name that already starts with the same date.
         if !name.hasPrefix(stamp) { name = "\(stamp) \(name)" }
     }
+    let dateFoldered = { () -> String in
+        let folder = creationDate.map(folderFormatter.string(from:)) ?? "Undated"
+        return "\(folder)/\(name)"
+    }
     switch layout {
     case .flat:
         return name
     case .dateFolders:
-        let folder = creationDate.map(folderFormatter.string(from:)) ?? "Undated"
-        return "\(folder)/\(name)"
+        return dateFoldered()
+    case .albumFolders:
+        switch unfiled {
+        case .dateFolders: return dateFoldered()
+        case .ownFolder: return "\(AlbumFolder.none)/\(dateFoldered())"
+        }
     }
+}
+
+/// Every relative path one resource should be written to: one per album under the album
+/// layout, exactly one under the others.
+///
+/// A photo in five albums is five paths. The downloader fetches the first and hardlinks
+/// the rest, so the bytes are paid for once; see `Downloader.mirror`.
+func relativePaths(creationDate: Date?,
+                   filename: String,
+                   role: ResourceRole,
+                   layout: FolderLayout,
+                   datePrefix: Bool = false,
+                   albums: AlbumPlacement = AlbumPlacement(),
+                   unfiled: UnfiledPlacement = .dateFolders) -> [String] {
+    let single = relativePath(creationDate: creationDate, filename: filename,
+                              role: role, layout: layout, datePrefix: datePrefix,
+                              unfiled: unfiled)
+    guard layout == .albumFolders else { return [single] }
+
+    let directories = albumDirectories(for: albums)
+    // In no album at all: `single` is already where an unfiled photo goes.
+    guard !directories.isEmpty else { return [single] }
+
+    // Flat inside an album -- an album is a curated set, and date folders within one
+    // would bury a 40-photo album three directories deep for no gain.
+    let name = relativePath(creationDate: creationDate, filename: filename,
+                            role: role, layout: .flat, datePrefix: datePrefix)
+    return directories.map { "\($0)/\(name)" }
 }
 
 /// Stamps the file with the date the photo was taken.

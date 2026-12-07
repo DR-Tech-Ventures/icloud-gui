@@ -47,6 +47,7 @@ final class Downloader: ObservableObject {
                includeUnmodifiedOriginals: Bool,
                layout: FolderLayout,
                datePrefix: Bool,
+               unfiled: UnfiledPlacement,
                writeFinderTags: Bool) {
         cancel()
         failures = []
@@ -57,9 +58,11 @@ final class Downloader: ObservableObject {
         tagsWritten = 0
         log?.started(items: assets.count,
                      options: [layout.rawValue,
+                               layout.needsAlbumIndex ? unfiled.rawValue : nil,
                                datePrefix ? "dated-names" : "plain-names",
                                includeUnmodifiedOriginals ? "with-originals" : "edited-only",
-                               writeFinderTags ? "tags" : "no-tags"].joined(separator: " "))
+                               writeFinderTags ? "tags" : "no-tags"]
+                        .compactMap { $0 }.joined(separator: " "))
 
         task = Task { [weak self] in
             await self?.run(assets: assets,
@@ -68,6 +71,7 @@ final class Downloader: ObservableObject {
                             includeUnmodifiedOriginals: includeUnmodifiedOriginals,
                             layout: layout,
                             datePrefix: datePrefix,
+                            unfiled: unfiled,
                             writeFinderTags: writeFinderTags)
         }
     }
@@ -78,6 +82,7 @@ final class Downloader: ObservableObject {
                      includeUnmodifiedOriginals: Bool,
                      layout: FolderLayout,
                      datePrefix: Bool,
+                     unfiled: UnfiledPlacement,
                      writeFinderTags: Bool) async {
         // A 200 GB library takes hours. Idle sleep would stall every transfer, so hold
         // the system awake for the run. Note this does not survive closing the lid --
@@ -89,8 +94,10 @@ final class Downloader: ObservableObject {
         defer { ProcessInfo.processInfo.endActivity(activity) }
 
         // One pass over the albums up front beats a per-asset membership query.
-        var albumIndex: [String: [String]] = [:]
-        if writeFinderTags {
+        // Needed for tags, and unavoidable for the album layout: without it there is
+        // no path to write to.
+        var albumIndex: [String: AlbumPlacement] = [:]
+        if writeFinderTags || layout.needsAlbumIndex {
             progress.currentFile = "Indexing albums…"
             albumIndex = await Task.detached(priority: .userInitiated) {
                 buildAlbumMembershipIndex()
@@ -114,6 +121,7 @@ final class Downloader: ObservableObject {
                 next += 1
                 inFlight += 1
                 let tags = writeFinderTags ? finderTags(for: asset, albumIndex: albumIndex) : []
+                let albums = albumIndex[asset.localIdentifier] ?? AlbumPlacement()
                 group.addTask {
                     await Self.download(asset: asset,
                                         destination: destination,
@@ -121,7 +129,9 @@ final class Downloader: ObservableObject {
                                         includeUnmodifiedOriginals: includeUnmodifiedOriginals,
                                         layout: layout,
                                         datePrefix: datePrefix,
+                                        unfiled: unfiled,
                                         tags: tags,
+                                        albums: albums,
                                         onFileProgress: reportProgress)
                 }
             }
@@ -218,7 +228,9 @@ final class Downloader: ObservableObject {
         includeUnmodifiedOriginals: Bool,
         layout: FolderLayout,
         datePrefix: Bool,
+        unfiled: UnfiledPlacement,
         tags: [String],
+        albums: AlbumPlacement,
         onFileProgress: @escaping @Sendable (String, Double) -> Void
     ) async -> AssetOutcome {
         var outcome = AssetOutcome()
@@ -229,44 +241,124 @@ final class Downloader: ObservableObject {
         for planned in plan {
             if Task.isCancelled { return outcome }
             let resource = resources[planned.index]
-            let relative = relativePath(creationDate: asset.creationDate,
-                                        filename: resourceFilename(resource),
-                                        role: planned.role,
-                                        layout: layout,
-                                        datePrefix: datePrefix)
-            outcome.lastFilename = (relative as NSString).lastPathComponent
+            // One path for most layouts, one per album for the album layout.
+            let paths = relativePaths(creationDate: asset.creationDate,
+                                      filename: resourceFilename(resource),
+                                      role: planned.role,
+                                      layout: layout,
+                                      datePrefix: datePrefix,
+                                      albums: albums,
+                                      unfiled: unfiled)
+            guard let first = paths.first else { continue }
+            outcome.lastFilename = (first as NSString).lastPathComponent
 
             // Membership in the pre-built index, not a fileExists() call: on a NAS the
             // latter is a network round trip per file.
-            if existing.contains(relative) {
-                outcome.skipped += 1
-                continue
+            var remaining = paths.filter { !existing.contains($0) }
+            outcome.skipped += paths.count - remaining.count
+            guard !remaining.isEmpty else { continue }
+
+            // A copy already on disk is a free source for the remaining album folders.
+            // This is the "photo added to an album after it was backed up" case, and it
+            // must not pull the resource down from iCloud a second time.
+            var source = paths.first { existing.contains($0) }
+                .map { destination.appendingPathComponent($0) }
+
+            if source == nil {
+                let relative = remaining.removeFirst()
+                let name = (relative as NSString).lastPathComponent
+                do {
+                    let written = try await write(resource: resource,
+                                                  to: destination.appendingPathComponent(relative),
+                                                  root: destination,
+                                                  creationDate: asset.creationDate,
+                                                  tags: tags,
+                                                  onProgress: { onFileProgress(name, $0) })
+                    outcome.bytes += written.bytes
+                    if written.tagCount > 0 {
+                        outcome.tagsRequested += 1
+                        if written.tagged { outcome.tagsWritten += 1 }
+                    }
+                    // Record the path actually used -- uniqueURL may have disambiguated it.
+                    outcome.written.append(WrittenFile(assetID: asset.localIdentifier,
+                                                       relativePath: written.relativePath))
+                    source = destination.appendingPathComponent(written.relativePath)
+                } catch {
+                    outcome.failures.append(
+                        DownloadFailure(filename: name,
+                                        assetID: asset.localIdentifier,
+                                        reason: error.localizedDescription))
+                    continue   // nothing on disk to mirror from
+                }
             }
 
-            do {
-                let name = (relative as NSString).lastPathComponent
-                let written = try await write(resource: resource,
+            guard let origin = source else { continue }
+            for relative in remaining {
+                do {
+                    let mirrored = try mirror(origin,
                                               to: destination.appendingPathComponent(relative),
                                               root: destination,
                                               creationDate: asset.creationDate,
-                                              tags: tags,
-                                              onProgress: { onFileProgress(name, $0) })
-                outcome.bytes += written.bytes
-                if written.tagCount > 0 {
-                    outcome.tagsRequested += 1
-                    if written.tagged { outcome.tagsWritten += 1 }
+                                              tags: tags)
+                    outcome.bytes += mirrored.bytes
+                    outcome.written.append(WrittenFile(assetID: asset.localIdentifier,
+                                                       relativePath: mirrored.relativePath))
+                } catch {
+                    outcome.failures.append(
+                        DownloadFailure(filename: (relative as NSString).lastPathComponent,
+                                        assetID: asset.localIdentifier,
+                                        reason: error.localizedDescription))
                 }
-                // Record the path actually used -- uniqueURL may have disambiguated it.
-                outcome.written.append(WrittenFile(assetID: asset.localIdentifier,
-                                                   relativePath: written.relativePath))
-            } catch {
-                outcome.failures.append(
-                    DownloadFailure(filename: (relative as NSString).lastPathComponent,
-                                    assetID: asset.localIdentifier,
-                                    reason: error.localizedDescription))
             }
         }
         return outcome
+    }
+
+    /// Internal, not private, only so `SelfCheck` can exercise the link-or-copy path
+    /// against a real filesystem. Nothing else calls it.
+    struct MirrorResult {
+        let bytes: Int64
+        let relativePath: String
+    }
+
+    /// Puts a second name on a file already on disk, so one photo can sit in every
+    /// album folder it belongs to.
+    ///
+    /// Hardlink first: five albums then cost one photo's worth of disk rather than five,
+    /// which is the difference between an album layout being usable on a full library
+    /// and not. Not every volume obliges -- some SMB shares refuse links outright -- so a
+    /// refused link falls back to a real copy, which is correct and merely larger. Run
+    /// totals follow suit: a link adds no bytes because it wrote none.
+    nonisolated static func mirror(_ source: URL,
+                                   to target: URL,
+                                   root: URL,
+                                   creationDate: Date?,
+                                   tags: [String]) throws -> MirrorResult {
+        let fm = FileManager.default
+        try fm.createDirectory(at: target.deletingLastPathComponent(),
+                               withIntermediateDirectories: true)
+        let finalURL = uniqueURL(target) { fm.fileExists(atPath: $0.path) }
+
+        var bytes: Int64 = 0
+        do {
+            try fm.linkItem(at: source, to: finalURL)
+        } catch {
+            try fm.copyItem(at: source, to: finalURL)
+            bytes = ((try? fm.attributesOfItem(atPath: finalURL.path))?[.size] as? Int64) ?? 0
+        }
+        // A hardlink shares the source's inode, so these are already right for it; they
+        // matter for the copy fallback, and re-applying them costs nothing either way.
+        applyTimestamps(to: finalURL, creationDate: creationDate)
+        applyFinderTags(to: finalURL, tags: tags)
+        return MirrorResult(bytes: bytes, relativePath: relativize(finalURL, under: root))
+    }
+
+    /// Path of `url` relative to `root`, falling back to the bare filename.
+    private nonisolated static func relativize(_ url: URL, under root: URL) -> String {
+        let prefix = root.standardizedFileURL.path + "/"
+        let full = url.standardizedFileURL.path
+        return full.hasPrefix(prefix) ? String(full.dropFirst(prefix.count))
+                                      : url.lastPathComponent
     }
 
     private struct WriteResult {
@@ -310,12 +402,8 @@ final class Downloader: ObservableObject {
         applyTimestamps(to: finalURL, creationDate: creationDate)
         let tagged = applyFinderTags(to: finalURL, tags: tags)
         let attributes = try? fm.attributesOfItem(atPath: finalURL.path)
-        let prefix = root.standardizedFileURL.path + "/"
-        let full = finalURL.standardizedFileURL.path
-        let relative = full.hasPrefix(prefix) ? String(full.dropFirst(prefix.count))
-                                              : finalURL.lastPathComponent
         return WriteResult(bytes: (attributes?[.size] as? Int64) ?? 0,
-                           relativePath: relative,
+                           relativePath: relativize(finalURL, under: root),
                            tagged: tagged, tagCount: tags.count)
     }
 }

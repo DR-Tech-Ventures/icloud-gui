@@ -38,6 +38,17 @@ enum Log {
         return result
     }
 
+    /// Same breadcrumb as `measure`, for work that is `await`ed rather than called.
+    ///
+    /// `measure` takes a synchronous block, which the destination analysis is not --
+    /// and the analysis is the one stage whose cost scales with the size of someone's
+    /// library, so it is the one most worth being able to read out of a bug report.
+    static func since(_ start: ContinuousClock.Instant, _ label: StaticString, items: Int = 0) {
+        let elapsed = (ContinuousClock.now - start).components
+        let ms = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
+        library.notice("\(label, privacy: .public) took \(ms, format: .fixed(precision: 0), privacy: .public)ms for \(items, privacy: .public) items")
+    }
+
     /// Records that this process started, and that it stopped on purpose.
     ///
     /// The second half is the point. An app that exits cleanly logs "terminating"; one
