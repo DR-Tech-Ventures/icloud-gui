@@ -11,6 +11,7 @@ struct iCloudGUIApp: App {
         if CommandLine.arguments.contains("--extras") { Probe.extras() }
         if CommandLine.arguments.contains("--size") { Probe.size() }
         if CommandLine.arguments.contains("--tags") { Probe.tags() }
+        if CommandLine.arguments.contains("--bench") { Probe.bench() }
         if CommandLine.arguments.contains("--updates") { Updates.probe() }
         Log.armLifecycle()
         Shot.arm()

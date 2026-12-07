@@ -91,6 +91,8 @@ enum SelfCheck {
         expect(untouched.lastPathComponent == "b.jpg", "free name is left alone")
 
         checkDatePrefix()
+        checkAlbumLayout()
+        checkMirror()
         checkFinderTags()
         checkTimestamps()
         checkIncremental()
@@ -146,6 +148,153 @@ enum SelfCheck {
         let both = relativePath(creationDate: date, filename: "IMG_1.HEIC",
                                 role: .unmodifiedOriginal, layout: .flat, datePrefix: true)
         expect(both == "\(stamp) IMG_1_original.HEIC", "prefix + suffix, got \(both)")
+    }
+
+    // MARK: - Album folders
+
+    private static func checkAlbumLayout() {
+        let date = Date(timeIntervalSince1970: 1_710_000_000)   // 2024-03-09 (local)
+        let paths = { (albums: AlbumPlacement) -> [String] in
+            relativePaths(creationDate: date, filename: "IMG_1.HEIC", role: .primary,
+                          layout: .albumFolders, albums: albums)
+        }
+
+        // The point of the layout: one file per album the photo is in.
+        expect(paths(AlbumPlacement(mine: ["Summer Trip"])) == ["Albums/Summer Trip/IMG_1.HEIC"],
+               "one album -> one path, got \(paths(AlbumPlacement(mine: ["Summer Trip"])))")
+        let two = paths(AlbumPlacement(mine: ["Summer Trip", "Best of 2024"]))
+        expect(two == ["Albums/Summer Trip/IMG_1.HEIC", "Albums/Best of 2024/IMG_1.HEIC"],
+               "two albums -> two paths in order, got \(two)")
+
+        // Shared albums hold Apple's downscaled copies, so they must never land in the
+        // same tree as full-resolution originals.
+        let shared = paths(AlbumPlacement(mine: ["Summer Trip"], shared: ["Family"]))
+        expect(shared == ["Albums/Summer Trip/IMG_1.HEIC", "Shared Albums/Family/IMG_1.HEIC"],
+               "shared albums get their own parent, got \(shared)")
+        expect(paths(AlbumPlacement(shared: ["Family"])) == ["Shared Albums/Family/IMG_1.HEIC"],
+               "shared-only asset never writes into Albums/")
+
+        // In no album at all: date-foldered either way, never dumped in one directory.
+        // By default those folders sit at the top level, so the destination reads as
+        // the dated backup it mostly is, with album folders beside it.
+        let orphan = paths(AlbumPlacement())
+        expect(orphan.count == 1, "no album -> exactly one path, got \(orphan)")
+        expect(orphan[0].hasPrefix("2024/2024-03-0"),
+               "no album -> date folders at the top level, got \(orphan[0])")
+        expect(relativePaths(creationDate: nil, filename: "x.jpg", role: .primary,
+                             layout: .albumFolders) == ["Undated/x.jpg"],
+               "undated and unalbumed")
+
+        // The other choice: everything no album claimed goes behind one door.
+        let tucked = relativePaths(creationDate: date, filename: "IMG_1.HEIC", role: .primary,
+                                   layout: .albumFolders, albums: AlbumPlacement(),
+                                   unfiled: .ownFolder)
+        expect(tucked.count == 1 && tucked[0].hasPrefix("No Album/2024/2024-03-0"),
+               "ownFolder -> date folders under No Album, got \(tucked)")
+        expect(relativePaths(creationDate: nil, filename: "x.jpg", role: .primary,
+                             layout: .albumFolders, unfiled: .ownFolder)
+                == ["No Album/Undated/x.jpg"],
+               "undated and unalbumed, tucked away")
+
+        // The choice is about photos in NO album. It must never move a photo that is
+        // in one -- otherwise changing it would re-file a whole library.
+        for placement in [UnfiledPlacement.dateFolders, .ownFolder] {
+            let filed = relativePaths(creationDate: date, filename: "IMG_1.HEIC",
+                                      role: .primary, layout: .albumFolders,
+                                      albums: AlbumPlacement(mine: ["Summer Trip"],
+                                                             shared: ["Family"]),
+                                      unfiled: placement)
+            expect(filed == ["Albums/Summer Trip/IMG_1.HEIC", "Shared Albums/Family/IMG_1.HEIC"],
+                   "\(placement.rawValue) leaves albumed photos alone, got \(filed)")
+        }
+
+        // And it is inert under the layouts that have no albums to be outside of.
+        expect(relativePath(creationDate: date, filename: "IMG_1.HEIC", role: .primary,
+                            layout: .dateFolders, unfiled: .ownFolder)
+                == relativePath(creationDate: date, filename: "IMG_1.HEIC", role: .primary,
+                                layout: .dateFolders),
+               "the unfiled choice does nothing outside the album layout")
+
+        // Album titles are user text on its way to disk.
+        let slashed = paths(AlbumPlacement(mine: ["Trip 9/12"]))
+        expect(slashed == ["Albums/Trip 9_12/IMG_1.HEIC"],
+               "a slash in an album name cannot make a subfolder, got \(slashed)")
+
+        // Two albums really can share a title; the same path twice would collide and
+        // come back as "IMG_1 (2).HEIC" for no reason.
+        expect(paths(AlbumPlacement(mine: ["Trip", "Trip"])).count == 1,
+               "duplicate album titles collapse to one path")
+
+        // Role suffix and date prefix survive the layout.
+        let suffixed = relativePaths(creationDate: date, filename: "IMG_1.HEIC",
+                                     role: .unmodifiedOriginal, layout: .albumFolders,
+                                     datePrefix: true,
+                                     albums: AlbumPlacement(mine: ["Trip"]))
+        expect(suffixed == ["Albums/Trip/2024-03-09 IMG_1_original.HEIC"]
+                || suffixed == ["Albums/Trip/2024-03-08 IMG_1_original.HEIC"],
+               "prefix and suffix still apply inside an album, got \(suffixed)")
+
+        // The other layouts are unaffected by album membership.
+        let busy = AlbumPlacement(mine: ["A", "B"], shared: ["C"])
+        expect(relativePaths(creationDate: date, filename: "IMG_1.HEIC", role: .primary,
+                             layout: .flat, albums: busy) == ["IMG_1.HEIC"],
+               "flat layout ignores albums")
+        expect(relativePaths(creationDate: date, filename: "IMG_1.HEIC", role: .primary,
+                             layout: .dateFolders, albums: busy).count == 1,
+               "date folders ignore albums")
+        expect(FolderLayout.albumFolders.needsAlbumIndex, "album layout needs the index")
+        expect(!FolderLayout.dateFolders.needsAlbumIndex && !FolderLayout.flat.needsAlbumIndex,
+               "the other layouts do not pay for an album index")
+
+        // An asset already in one album folder is complete there and missing elsewhere:
+        // what makes "added to an album later" mirror from disk instead of re-downloading.
+        let onDisk: Set<String> = ["Albums/Summer Trip/IMG_1.HEIC"]
+        let wanted = paths(AlbumPlacement(mine: ["Summer Trip", "Best of 2024"]))
+        expect(wanted.filter { !onDisk.contains($0) } == ["Albums/Best of 2024/IMG_1.HEIC"],
+               "only the new album folder counts as missing")
+    }
+
+    // MARK: - Mirroring one photo into several album folders
+
+    /// The album layout's one expensive claim: a photo in five albums costs one photo's
+    /// worth of disk. If this ever quietly becomes five copies, a 200 GB library turns
+    /// into a full volume, so it is worth a real file on a real filesystem.
+    private static func checkMirror() {
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("icg-mirror-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+
+        let source = root.appendingPathComponent("Albums/Trip/IMG_1.HEIC")
+        try? fm.createDirectory(at: source.deletingLastPathComponent(),
+                                withIntermediateDirectories: true)
+        fm.createFile(atPath: source.path, contents: Data("photo".utf8))
+
+        // Second album folder does not exist yet -- mirroring has to create it.
+        let target = root.appendingPathComponent("Albums/Best of 2024/IMG_1.HEIC")
+        guard let result = try? Downloader.mirror(source, to: target, root: root,
+                                                  creationDate: nil, tags: []) else {
+            expect(false, "mirror into a new album folder succeeds")
+            return
+        }
+
+        expect(result.relativePath == "Albums/Best of 2024/IMG_1.HEIC",
+               "mirror records the path the ledger needs, got \(result.relativePath)")
+        expect(fm.contents(atPath: target.path) == Data("photo".utf8),
+               "the mirrored file holds the photo")
+
+        let inode = { (url: URL) -> Int? in
+            (try? fm.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? Int
+        }
+        expect(inode(source) != nil && inode(source) == inode(target),
+               "hardlinked on this volume, so the bytes are stored once")
+        expect(result.bytes == 0, "a link wrote no bytes, so it adds none to the run total")
+
+        // Deleting one name must leave the other photo intact -- the reason these are
+        // links rather than a single file with aliases pointing at it.
+        try? fm.removeItem(at: source)
+        expect(fm.contents(atPath: target.path) == Data("photo".utf8),
+               "removing one album's copy leaves the other readable")
     }
 
     // MARK: - Finder tags
@@ -243,32 +392,223 @@ enum SelfCheck {
                             existing: bothOnDisk).isEmpty,
                "with a ledger, photo B is correctly matched to its own file")
 
+        // The premise the first-run shortcut rests on: with nothing at the destination
+        // and no ledger, no filename can match, so every asset is new and the 1.75ms
+        // per asset that `plannedFiles` costs buys nothing but the size estimate.
+        expect(missingFiles(recorded: [], planned: planned("a.jpg", "b.jpg"),
+                            existing: []).count == 2,
+               "an empty destination is missing everything, whatever the names are")
+        expect(!missingFiles(recorded: [], planned: planned("Albums/T/a.jpg"),
+                             existing: []).isEmpty,
+               "the same holds for album paths")
+
+        checkPlannedFromFacts()
+        checkAlbumIncremental()
         checkLedgerRoundTrip()
         checkRunLog()
         checkPlanSizes()
+    }
+
+    /// The plan is now built from remembered facts rather than a live PhotoKit query,
+    /// so the facts have to produce exactly what the query did. This is the join
+    /// between the cache and everything downstream of it.
+    private static func checkPlannedFromFacts() {
+        let date = Date(timeIntervalSince1970: 1_710_000_000)
+        let live = [ResourceFacts(type: .photo, filename: "IMG_1.HEIC", bytes: 4_000_000),
+                    ResourceFacts(type: .pairedVideo, filename: "IMG_1.MOV", bytes: 8_000_000)]
+
+        let flat = plannedFiles(resources: live, creationDate: date,
+                                includeUnmodifiedOriginals: false, layout: .flat,
+                                datePrefix: false)
+        expect(flat.map(\.path) == ["IMG_1.HEIC", "IMG_1.MOV"],
+               "a Live Photo plans both halves, got \(flat.map(\.path))")
+        expect(flat.map(\.bytes) == [4_000_000, 8_000_000],
+               "each half carries its own size, got \(flat.map(\.bytes))")
+
+        // Album fan-out: every album gets the file, and the estimate counts each one.
+        let two = plannedFiles(resources: live, creationDate: date,
+                               includeUnmodifiedOriginals: false, layout: .albumFolders,
+                               datePrefix: false,
+                               albums: AlbumPlacement(mine: ["Trip"], shared: ["Family"]))
+        expect(two.count == 4, "two resources in two albums is four files, got \(two.count)")
+        expect(two.map(\.path) == ["Albums/Trip/IMG_1.HEIC", "Shared Albums/Family/IMG_1.HEIC",
+                                   "Albums/Trip/IMG_1.MOV", "Shared Albums/Family/IMG_1.MOV"],
+               "each resource lands in each album, got \(two.map(\.path))")
+        expect(two.reduce(0) { $0 + ($1.bytes ?? 0) } == 24_000_000,
+               "the estimate counts every copy, because a share that refuses links gets real ones")
+
+        // A resource PhotoKit could not size stays unsized all the way through.
+        let unsized = plannedFiles(resources: [ResourceFacts(type: .photo, filename: "x.HEIC", bytes: nil)],
+                                   creationDate: date, includeUnmodifiedOriginals: false,
+                                   layout: .flat, datePrefix: false)
+        expect(unsized.first?.bytes == nil, "an unknown size is not quietly turned into zero")
+
+        // Edited photo plus originals: the pre-edit file keeps its own name and size.
+        let edited = [ResourceFacts(type: .photo, filename: "IMG_2.HEIC", bytes: 3_000_000),
+                      ResourceFacts(type: .fullSizePhoto, filename: "IMG_2.HEIC", bytes: 5_000_000)]
+        let both = plannedFiles(resources: edited, creationDate: date,
+                                includeUnmodifiedOriginals: true, layout: .flat, datePrefix: false)
+        expect(both.map(\.path) == ["IMG_2.HEIC", "IMG_2_original.HEIC"],
+               "the edit keeps the plain name and the original is suffixed, got \(both.map(\.path))")
+        expect(both.map(\.bytes) == [5_000_000, 3_000_000],
+               "the rendered edit and the original carry their own sizes, got \(both.map(\.bytes))")
+
+        // Nothing to plan from nothing.
+        expect(plannedFiles(resources: [], creationDate: date, includeUnmodifiedOriginals: true,
+                            layout: .dateFolders, datePrefix: true).isEmpty,
+               "an asset with no resources plans no files")
+    }
+
+    /// Album folders and "already downloaded" have to agree, or pointing the app at a
+    /// destination it filled itself would re-fetch the whole library.
+    private static func checkAlbumIncremental() {
+        let onDisk: Set<String> = ["Albums/Summer Trip/IMG_1.HEIC",
+                                   "Shared Albums/Family/IMG_2.HEIC",
+                                   "No Album/2024/2024-03-15/IMG_3.HEIC"]
+
+        // The destination scan returns these paths, and the ledger records them, so a
+        // second run over the same folder finds everything present.
+        for path in onDisk {
+            expect(missingFiles(recorded: [], planned: planned(path), existing: onDisk).isEmpty,
+                   "\(path) reads as already downloaded")
+            expect(missingFiles(recorded: [path], planned: planned("ignored"),
+                                existing: onDisk).isEmpty,
+                   "\(path) in the ledger reads as already downloaded")
+        }
+
+        // A photo in two albums: one folder filled, one not. Without a ledger entry --
+        // the state after deleting the index -- only the empty folder is missing, which
+        // is what lets the downloader hardlink it from the copy already on disk instead
+        // of fetching it again.
+        let twoAlbums = planned("Albums/Summer Trip/IMG_1.HEIC", "Albums/Best of 2024/IMG_1.HEIC")
+        expect(missingFiles(recorded: [], planned: twoAlbums, existing: onDisk).map(\.path)
+                == ["Albums/Best of 2024/IMG_1.HEIC"],
+               "only the album folder that is empty counts as missing")
+
+        // Same photo, same name, different albums: the paths differ by folder alone, so
+        // nothing here may collapse them into one.
+        expect(twoAlbums.count == 2, "one photo in two albums is two planned files")
+
+        // A library downloaded as date folders, then switched to album folders: the
+        // date-foldered copies do not match any album path, so everything is missing.
+        // Expensive but correct -- and the reason switching layout is documented as
+        // affecting new downloads only.
+        let dateFoldered: Set<String> = ["2024/2024-03-15/IMG_1.HEIC"]
+        expect(missingFiles(recorded: [], planned: planned("Albums/Summer Trip/IMG_1.HEIC"),
+                            existing: dateFoldered).count == 1,
+               "a date-foldered copy does not satisfy an album path")
+        // ...unless the ledger still has the asset, which is the normal case and why
+        // switching layout does not silently re-download a 200 GB library.
+        expect(missingFiles(recorded: ["2024/2024-03-15/IMG_1.HEIC"],
+                            planned: planned("Albums/Summer Trip/IMG_1.HEIC"),
+                            existing: dateFoldered).isEmpty,
+               "the ledger keeps a layout switch from re-fetching everything")
     }
 
     /// `PHAssetResource.dataSize` is nil until a resource is local, which for an
     /// iCloud-only library is most of them. What must never happen is a partial total
     /// presented as a whole one, so that is what these assert.
     private static func checkPlanSizes() {
-        var sized = IncrementalPlan()
-        sized.newBytes = 3_000_000_000
+        let sized = PendingTotal(assets: 1, files: 1, bytes: 3_000_000_000)
         expect(sized.isSizeComplete, "no unsized files -> the total is the total")
         expect(describeNewBytes(sized) == "3 GB", "a complete total reads plainly, got \(describeNewBytes(sized) ?? "nil")")
 
         var partial = sized
-        partial.unsizedCount = 1
+        partial.unsized = 1
         expect(!partial.isSizeComplete, "one unsized file makes the total a floor")
         expect(describeNewBytes(partial)?.hasPrefix("at least ") == true,
                "a floor must say so, got \(describeNewBytes(partial) ?? "nil")")
 
         // Nothing to fetch, or nothing PhotoKit could size: say nothing rather than 0 bytes.
-        expect(describeNewBytes(IncrementalPlan()) == nil, "an empty plan has no size to show")
-        var allUnsized = IncrementalPlan()
-        allUnsized.unsizedCount = 12
-        expect(describeNewBytes(allUnsized) == nil,
+        expect(describeNewBytes(PendingTotal()) == nil, "an empty total has no size to show")
+        expect(describeNewBytes(PendingTotal(assets: 12, files: 12, unsized: 12)) == nil,
                "every size unknown -> no figure at all, not \"at least 0 bytes\"")
+
+        checkSelectionTotals()
+        checkSpaceLine()
+    }
+
+    /// The space line has one rule that matters: it may say a run will NOT fit, and it
+    /// may say how much room is left, but it must never say a run WILL fit -- with any
+    /// size unknown, that is not something it can know.
+    private static func checkSpaceLine() {
+        let free: Int64 = 100_000_000_000   // 100 GB
+
+        let fits = describeSpace(free: free, volume: "NAS",
+                                 needed: PendingTotal(assets: 1, files: 1, bytes: 4_000_000))
+        expect(!fits.short, "4 MB into 100 GB is not short")
+        expect(fits.text == "100 GB free on NAS", "says where the space is, got \(fits.text)")
+
+        let short = describeSpace(free: free, volume: "Backup USB",
+                                  needed: PendingTotal(assets: 9, files: 9, bytes: 150_000_000_000))
+        expect(short.short, "150 GB into 100 GB is short")
+        expect(short.text == "50 GB short on Backup USB — 100 GB free",
+               "a shortfall is stated as a shortfall, got \(short.text)")
+
+        // Sizes unknown: nothing to compare, so it must not warn and must not reassure.
+        let unknown = describeSpace(free: free, volume: "NAS",
+                                    needed: PendingTotal(assets: 40_000, files: 40_000, unsized: 40_000))
+        expect(!unknown.short, "unknown sizes cannot prove a shortfall")
+        expect(!unknown.text.contains("short") && !unknown.text.contains("fit"),
+               "unknown sizes promise nothing, got \(unknown.text)")
+
+        // A floor that already exceeds the volume is still a real shortfall.
+        let floorShort = describeSpace(free: free, volume: "NAS",
+                                       needed: PendingTotal(assets: 3, files: 3,
+                                                            bytes: 200_000_000_000, unsized: 1))
+        expect(floorShort.short, "a floor bigger than the disk is a certain shortfall")
+
+        // The volume name is what tells a NAS apart from the startup disk.
+        expect(describeSpace(free: free, volume: "Photos NAS",
+                             needed: PendingTotal()).text.contains("Photos NAS"),
+               "the volume is always named")
+    }
+
+    /// Selecting one photo has to change the figure the status bar shows and the
+    /// figure the "not enough space" warning compares against. It did neither: both
+    /// read the whole album's total, so one photo reported 311 GB and "not enough".
+    private static func checkSelectionTotals() {
+        var plan = IncrementalPlan()
+        plan.newFileCount = 4
+        plan.newBytes = 1_000_000_000
+        plan.completeCount = 1
+        plan.pending = [
+            "a": PendingAsset(files: 1, bytes: 4_000_000),
+            "b": PendingAsset(files: 1, bytes: 996_000_000),
+            "c": PendingAsset(files: 2, bytes: 0, unsized: 2),
+        ]
+
+        let whole = pendingTotal(plan, scope: nil)
+        expect(whole.bytes == 1_000_000_000 && whole.files == 4,
+               "no scope -> the plan's own totals")
+
+        let one = pendingTotal(plan, scope: ["a"])
+        expect(one.assets == 1 && one.files == 1 && one.bytes == 4_000_000,
+               "one selected photo totals only that photo, got \(one)")
+        expect(one.isSizeComplete, "a sized selection is a total, not a floor")
+
+        // The space warning compares this against free bytes, so the selection's figure
+        // is what decides whether "not enough" appears.
+        expect(pendingTotal(plan, scope: ["a", "b"]).bytes == 1_000_000_000,
+               "two selected photos add up")
+        expect(pendingTotal(plan, scope: ["c"]).isSizeComplete == false,
+               "a selection whose sizes are unknown stays a floor")
+
+        // Selecting something already downloaded owes nothing at all.
+        expect(pendingTotal(plan, scope: ["already-have-this"]).isEmpty,
+               "an asset with nothing pending contributes nothing")
+
+        // And the line the user reads.
+        expect(describePlan(plan, scope: ["a"]) == "1 new (4 MB)",
+               "one photo reads as one photo, got \(describePlan(plan, scope: ["a"]))")
+        expect(describePlan(plan, scope: ["a", "already-have-this"])
+                == "1 new (4 MB) · 1 already downloaded",
+               "a mixed selection says both halves, got \(describePlan(plan, scope: ["a", "already-have-this"]))")
+        expect(describePlan(plan, scope: ["already-have-this"])
+                == "Everything selected is already downloaded.",
+               "selecting only downloaded photos says so about the selection, not the album")
+        expect(describePlan(plan, scope: nil).hasPrefix("3 new (4 files"),
+               "no selection still describes the whole album, got \(describePlan(plan, scope: nil))")
     }
 
     private static func checkLedgerRoundTrip() {

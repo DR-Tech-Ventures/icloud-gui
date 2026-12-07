@@ -90,7 +90,31 @@ final class PhotoStore: NSObject, ObservableObject {
     @Published var isLoading = false
     @Published private(set) var sections: [AssetSection] = []
     /// Every frame, including burst siblings the grid does not show.
-    @Published private(set) var downloadableAssets: [PHAsset] = []
+    @Published private(set) var downloadableAssets: [PHAsset] = [] {
+        didSet {
+            // Only when the list genuinely changed. iCloud syncing fires library
+            // changes, which re-select the current album and re-fetch an identical
+            // list several times in a row. Bumping on every assignment restarted the
+            // destination comparison from zero each time -- over a minute of work on a
+            // big library, thrown away repeatedly, so it never finished and the size
+            // figures never arrived. Compared by identifier rather than by identity:
+            // PhotoKit hands back fresh PHAsset instances for the same photos.
+            guard oldValue.count != downloadableAssets.count
+                    || zip(oldValue, downloadableAssets)
+                        .contains(where: { $0.localIdentifier != $1.localIdentifier })
+            else { return }
+            assetsVersion &+= 1
+        }
+    }
+
+    /// Bumped whenever `downloadableAssets` is replaced.
+    ///
+    /// The destination analysis runs over that array, which is filled asynchronously
+    /// about a second after an album is picked -- long after `selectedAlbum` changed.
+    /// Watching the album alone asked for the analysis while this was still empty, got
+    /// an early return, and never asked again: with a destination remembered from the
+    /// last launch, the status line stayed blank and nothing was ever compared.
+    @Published private(set) var assetsVersion = 0
 
     /// Sidebar search text. Filters the album list only -- it does not touch the grid,
     /// because PhotoKit has no text index over assets and scanning 35,000 filenames per

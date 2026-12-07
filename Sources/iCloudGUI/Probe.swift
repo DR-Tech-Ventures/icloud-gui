@@ -231,6 +231,66 @@ enum Probe {
         exit(0)
     }
 
+    /// Diagnostic: which part of the destination comparison costs the time?
+    ///
+    /// The comparison is ~2ms per asset even spread over eight workers, which is far
+    /// more than string building can account for, so one of the two PhotoKit calls in
+    /// the loop is doing real work. This times them apart over a sample. Results go to
+    /// the unified log, because this has to run as a properly launched bundle to have
+    /// the Photos authorisation at all:
+    ///
+    ///     open "build/iCloud GUI.app" --args --bench
+    static func bench() -> Never {
+        let sample = 2_000
+        let fetch = PHAsset.fetchAssets(with: nil)
+        let count = min(sample, fetch.count)
+        var assets: [PHAsset] = []
+        assets.reserveCapacity(count)
+        for i in 0..<count { assets.append(fetch.object(at: i)) }
+
+        func ms(_ start: ContinuousClock.Instant) -> Double {
+            let c = (ContinuousClock.now - start).components
+            return Double(c.seconds) * 1000 + Double(c.attoseconds) / 1e15
+        }
+
+        var t = ContinuousClock.now
+        var resources: [[PHAssetResource]] = []
+        resources.reserveCapacity(count)
+        for asset in assets { resources.append(PHAssetResource.assetResources(for: asset)) }
+        let fetchMS = ms(t)
+
+        t = ContinuousClock.now
+        var sized = 0
+        for list in resources where !list.isEmpty {
+            for resource in list where resource.dataSize != nil { sized += 1 }
+        }
+        let sizeMS = ms(t)
+
+        t = ContinuousClock.now
+        var names = 0
+        for list in resources {
+            for resource in list where resourceFilename(resource).isEmpty == false { names += 1 }
+        }
+        let nameMS = ms(t)
+
+        t = ContinuousClock.now
+        var paths = 0
+        for (i, list) in resources.enumerated() {
+            for planned in planResources(types: list.map(\.type), includeUnmodifiedOriginals: false) {
+                paths += relativePaths(creationDate: assets[i].creationDate,
+                                       filename: "IMG_1.HEIC",
+                                       role: planned.role,
+                                       layout: .dateFolders).count
+            }
+        }
+        let pathMS = ms(t)
+
+        Log.library.notice("""
+            bench over \(count, privacy: .public) assets —             assetResources \(fetchMS, format: .fixed(precision: 0), privacy: .public)ms,             dataSize \(sizeMS, format: .fixed(precision: 0), privacy: .public)ms (\(sized, privacy: .public) sized),             filename \(nameMS, format: .fixed(precision: 0), privacy: .public)ms,             paths \(pathMS, format: .fixed(precision: 0), privacy: .public)ms (\(paths, privacy: .public))
+            """)
+        exit(0)
+    }
+
     /// Diagnostic: is the album membership index actually populated?
     static func tags() -> Never {
         var lines: [String] = []
@@ -239,12 +299,14 @@ enum Probe {
         let index = buildAlbumMembershipIndex()
         note("index entries: \(index.count)")
         if let sample = index.first {
-            note("sample: \(sample.key) -> \(sample.value.joined(separator: ", "))")
+            note("sample: \(sample.key) -> mine: \(sample.value.mine.joined(separator: ", "))"
+                 + " | shared: \(sample.value.shared.joined(separator: ", "))")
         }
 
         // The exact asset the end-to-end test downloaded.
         let target = "8463F8E6-DFF2-493E-88CA-E8948C106317/L0/001"
-        note("target in index: \(index[target] ?? ["NOT FOUND"])")
+        note("target in index: \(index[target].map(\.allNames) ?? ["NOT FOUND"])")
+        note("album folders -> \(albumDirectories(for: index[target] ?? AlbumPlacement()))")
 
         let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [target], options: nil)
         if let asset = fetched.firstObject {

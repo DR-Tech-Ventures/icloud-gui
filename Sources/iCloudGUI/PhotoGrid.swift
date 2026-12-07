@@ -4,6 +4,11 @@ import SwiftUI
 struct PhotoGrid: View {
     @ObservedObject var store: PhotoStore
     @Binding var thumbSize: Double
+    /// Assets the destination is still missing, from the incremental scan.
+    var newIDs: Set<String> = []
+    /// False until a destination has been scanned, when "not in `newIDs`" means
+    /// nothing yet and a badge would claim every photo was already backed up.
+    var knowsDestination = false
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: CGFloat(thumbSize),
@@ -50,6 +55,8 @@ struct PhotoGrid: View {
                                         Thumbnail(asset: asset,
                                                   size: CGFloat(thumbSize),
                                                   isSelected: store.selection.contains(asset.localIdentifier),
+                                                  isDownloaded: knowsDestination
+                                                      && !newIDs.contains(asset.localIdentifier),
                                                   store: store)
                                             .onTapGesture { store.toggle(asset) }
                                     }
@@ -98,6 +105,10 @@ private struct Thumbnail: View {
     let asset: PHAsset
     let size: CGFloat
     let isSelected: Bool
+    /// Already at the destination. The status bar says this as a count; on the tile it
+    /// answers the question actually being asked while scrolling -- "have I got this
+    /// one?" -- which a total of 34,567 cannot.
+    let isDownloaded: Bool
     let store: PhotoStore
 
     @State private var image: NSImage?
@@ -128,6 +139,21 @@ private struct Thumbnail: View {
                 if asset.mediaType == .video || asset.mediaSubtypes.contains(.photoLive) {
                     Image(systemName: asset.mediaType == .video ? "video.fill" : "livephoto")
                         .font(.caption).foregroundStyle(.white).shadow(radius: 1.5).padding(5)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if isDownloaded {
+                    // Green on white, bottom corner: the selection tick is accent on
+                    // white in the opposite corner, so the two never read as each other.
+                    // Green matches the status bar's "everything here is downloaded".
+                    Image(systemName: "checkmark.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .green)
+                        .font(.system(size: 15))
+                        .shadow(radius: 1.5)
+                        .padding(5)
+                        .help("Already in the destination folder")
+                        .accessibilityLabel("Already downloaded")
                 }
             }
             .overlay {

@@ -11,6 +11,7 @@ struct ContentView: View {
     @AppStorage("onlyNew") private var onlyNew = true
     @AppStorage("folderLayout") private var layoutRaw = FolderLayout.dateFolders.rawValue
     @AppStorage("datePrefix") private var datePrefix = false
+    @AppStorage("unfiledPlacement") private var unfiledRaw = UnfiledPlacement.dateFolders.rawValue
     @AppStorage("finderTags") private var writeFinderTags = true
     @AppStorage("autoDownload") private var autoDownload = false
     @AppStorage("thumbSize") private var thumbSize = 132.0
@@ -68,16 +69,17 @@ struct ContentView: View {
                 showGuide = false
             }
         }
-        .onChange(of: store.selectedAlbum) { _, _ in refresh() }
+        // The assets, not the album: they arrive later, and the analysis needs them.
+        .onChange(of: store.assetsVersion) { _, _ in refresh() }
         .onChange(of: includeOriginals) { _, _ in refresh() }
         .onChange(of: layoutRaw) { _, _ in refresh() }
-        // The library changed underneath us, so what is "already downloaded" moved.
-        .onChange(of: store.libraryVersion) { _, _ in refresh() }
         .onChange(of: dest.newAssetIDs) { _, ids in maybeAutoDownload(ids) }
         .onChange(of: datePrefix) { _, _ in refresh() }
+        .onChange(of: unfiledRaw) { _, _ in refresh() }
     }
 
     private var layout: FolderLayout { FolderLayout(rawValue: layoutRaw) ?? .dateFolders }
+    private var unfiled: UnfiledPlacement { UnfiledPlacement(rawValue: unfiledRaw) ?? .dateFolders }
 
     private func startDownload() {
         guard let root = dest.url else { return }
@@ -87,6 +89,7 @@ struct ContentView: View {
                          includeUnmodifiedOriginals: includeOriginals,
                          layout: layout,
                          datePrefix: datePrefix,
+                         unfiled: unfiled,
                          writeFinderTags: writeFinderTags)
     }
 
@@ -114,14 +117,18 @@ struct ContentView: View {
     }
 
     private func refresh() {
-        guard dest.url != nil, !store.downloadableAssets.isEmpty else { return }
+        guard dest.url != nil else { return }
+        // An album with nothing in it has nothing to compare, and leaving the previous
+        // album's figures up would attribute them to this one.
+        guard !store.downloadableAssets.isEmpty else { dest.invalidate(); return }
         // Pointless to rescan a folder we are actively writing into, and a finished
         // run already refreshes. New arrivals mid-download are picked up then.
         guard !downloader.progress.isRunning else { return }
         dest.refresh(assets: store.downloadableAssets,
                      includeUnmodifiedOriginals: includeOriginals,
                      layout: layout,
-                     datePrefix: datePrefix)
+                     datePrefix: datePrefix,
+                     unfiled: unfiled)
     }
 
     private var library: some View {
@@ -156,7 +163,8 @@ struct ContentView: View {
             .searchable(text: $store.albumFilter, placement: .sidebar, prompt: "Filter albums")
         } detail: {
             VStack(spacing: 0) {
-                PhotoGrid(store: store, thumbSize: $thumbSize)
+                PhotoGrid(store: store, thumbSize: $thumbSize,
+                          newIDs: dest.newAssetIDs, knowsDestination: dest.plan != nil)
                 Divider()
                 statusBar
             }
@@ -247,6 +255,20 @@ struct ContentView: View {
                 Button(role: .cancel) { downloader.cancel() } label: {
                     Text("Cancel").frame(width: Self.downloadButtonWidth)
                 }
+            } else if dest.isWorking {
+                // A primary button that is simply grey says nothing about why. While
+                // the destination is being read there is a real reason, and the button
+                // is the thing being looked at, so it carries it.
+                Button {} label: {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Checking folder…").lineLimit(1)
+                    }
+                    .frame(width: Self.downloadButtonWidth)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(true)
+                .help(downloadHelp)
             } else {
                 Button { startDownload() } label: {
                     Label(downloadLabel, systemImage: "arrow.down.circle.fill")
@@ -259,6 +281,7 @@ struct ContentView: View {
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(dest.url == nil || downloadTargets.isEmpty || dest.isWorking)
+                .help(downloadHelp)
             }
         }
     }
@@ -296,6 +319,22 @@ struct ContentView: View {
                 ForEach(FolderLayout.allCases) { Text($0.title).tag($0.rawValue) }
             }
             .pickerStyle(.inline)
+
+            // Three layout names on their own say nothing about what you get. These
+            // rows are disabled text, so they read as a caption under the picker.
+            Text(layoutExample)
+
+            // Only meaningful under the album layout, and showing it elsewhere would
+            // invite someone to set it and wonder why nothing moved.
+            if layout == .albumFolders {
+                Divider()
+                Picker("Photos in no album", selection: $unfiledRaw) {
+                    ForEach(UnfiledPlacement.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.inline)
+                Text(unfiledExample)
+                Text("Shared albums always get their own folder")
+            }
 
             Divider()
 
@@ -406,13 +445,13 @@ struct ContentView: View {
     /// What is missing at the destination, and whether it will fit.
     @ViewBuilder
     private var destinationStatus: some View {
-        if dest.isWorking {
+        if dest.isWorking || dest.isSizing {
             ProgressView().controlSize(.small)
-        } else if let plan = dest.plan {
-            Image(systemName: plan.isEmpty ? "checkmark.circle.fill" : "arrow.down.circle")
-                .foregroundStyle(plan.isEmpty ? .green : .accentColor)
+        } else if let pending = scopedPending {
+            Image(systemName: pending.isEmpty ? "checkmark.circle.fill" : "arrow.down.circle")
+                .foregroundStyle(pending.isEmpty ? .green : .accentColor)
         }
-        Text(dest.statusText).font(.callout)
+        Text(destinationText).font(.callout)
             .foregroundStyle(dest.isWorking ? .secondary : .primary)
             .lineLimit(1).truncationMode(.tail)
         if autoDownloadHeldBack {
@@ -423,29 +462,113 @@ struct ContentView: View {
             Text("· \(store.arrivedSinceOpen) arrived since opening")
                 .font(.callout).foregroundStyle(.secondary).lineLimit(1)
         }
-        if let root = dest.url, let free = availableBytes(at: root) {
+        if let root = dest.url, let volume = volumeSpace(at: root) {
             // A known shortfall beats a fixed threshold: 25 GB free is ample for a 3 GB
-            // run and hopeless for a 200 GB one. Only the bytes PhotoKit actually
-            // reported are compared, so this speaks up when it is certain the run cannot
-            // fit and stays quiet when the sizes are partial. It never says a run WILL
-            // fit -- with sizes missing that is not something it can know, and a backup
-            // tool guessing in the reassuring direction is the failure that matters.
-            let willNotFit = (dest.plan?.newBytes ?? 0) > free
-            Text("· " + ByteCountFormatter.string(fromByteCount: free, countStyle: .file)
-                 + (willNotFit ? " free — not enough" : " free"))
+            // run and hopeless for a 200 GB one. Measured against the selection, so
+            // picking one photo is answered for one photo.
+            let needed = scopedPending ?? PendingTotal()
+            let space = describeSpace(free: volume.free, volume: volume.name, needed: needed)
+            Text("· " + space.text)
                 .font(.callout)
                 // Under 25 GB will not hold a typical library.
-                .foregroundStyle(willNotFit ? .red : (free < 25_000_000_000 ? .orange : .secondary))
-                .help(willNotFit
-                      ? "The files still to download are larger than the space left on this volume."
-                      : "Space left on this volume. A full photo library commonly runs to several hundred gigabytes.")
+                .foregroundStyle(space.short ? .red
+                                 : (volume.free < 25_000_000_000 ? .orange : .secondary))
+                .help(spaceHelp(volume: volume, needed: needed, short: space.short))
                 .fixedSize()
         }
+    }
+
+    /// The long form of the space line, where there is room to spell it out.
+    private func spaceHelp(volume: (free: Int64, name: String),
+                           needed: PendingTotal, short: Bool) -> String {
+        let free = ByteCountFormatter.string(fromByteCount: volume.free, countStyle: .file)
+        guard needed.bytes > 0 else {
+            return "\(free) left on \(volume.name), where the files are being saved."
+        }
+        let want = ByteCountFormatter.string(fromByteCount: needed.bytes, countStyle: .file)
+        let scope = store.selection.isEmpty ? "this album" : "the photos you have selected"
+        let qualifier = needed.isSizeComplete ? "" : " at least"
+        return short
+            ? "Downloading \(scope) needs\(qualifier) \(want) and \(volume.name) has \(free) left."
+            : "Downloading \(scope) needs\(qualifier) \(want) of the \(free) left on \(volume.name)."
+    }
+
+    /// What the Download button would actually fetch: the selection when there is one,
+    /// the whole album when there is not.
+    ///
+    /// Both the status line and the space warning read this. They used to read the
+    /// plan's own totals, which are always the whole album -- so selecting a single
+    /// photo still reported "37,781 new (311.49 GB) · not enough", which is alarming,
+    /// wrong, and says nothing about the one photo that was actually going to be
+    /// fetched. Costs a dictionary lookup per selected asset; nothing is rescanned.
+    private var scopedPending: PendingTotal? {
+        guard let plan = dest.plan else { return nil }
+        return pendingTotal(plan, scope: store.selection.isEmpty ? nil : store.selection)
+    }
+
+    /// The status line itself, scoped the same way. Falls back to the model's own text
+    /// while a scan is running, which is where "Scanning…" and "Comparing…" come from.
+    private var destinationText: String {
+        guard !dest.isWorking, !dest.isSizing, let plan = dest.plan else { return dest.statusText }
+        return describePlan(plan, scope: store.selection.isEmpty ? nil : store.selection)
+    }
+
+    /// Why the Download button is off, or what it will do when it is on.
+    ///
+    /// A greyed-out primary button whose reason lives in the opposite corner of the
+    /// window is a dead end -- the first question this app was asked about it was why
+    /// it was grey, and the answer ("no destination chosen") was already on screen and
+    /// still missed. Each branch names the one condition that is actually blocking.
+    private var downloadHelp: String {
+        if dest.url == nil {
+            return "Choose a destination folder first — the Destination menu in the toolbar"
+        }
+        if dest.isWorking { return "Working out what the destination already has…" }
+        if dest.isSizing {
+            return "Still measuring how big this is — downloading now is fine, the list is already exact"
+        }
+        if downloadTargets.isEmpty {
+            return onlyNew && dest.plan?.isEmpty == false
+                ? "Everything selected is already at the destination"
+                : "Nothing is in scope — select some photos, or pick an album that has some"
+        }
+        let count = downloadTargets.count
+        let where_ = dest.url.map { abbreviate($0.path) } ?? ""
+        return "Save \(count.formatted()) item\(count == 1 ? "" : "s") to \(where_)"
+    }
+
+    /// Where one photo would actually land under the current settings.
+    ///
+    /// Built by calling the same function the downloader calls, with a stand-in filename
+    /// and album, so the menu cannot describe a layout the app does not implement. The
+    /// `detail` strings this replaces had already drifted: they ignored the date-prefix
+    /// toggle entirely, so the menu showed `IMG_1234.HEIC` while files were being
+    /// written as `2024-03-15 IMG_1234.HEIC`.
+    private var layoutExample: String {
+        relativePaths(creationDate: Date(),
+                      filename: "IMG_1234.HEIC",
+                      role: .primary,
+                      layout: layout,
+                      datePrefix: datePrefix,
+                      albums: AlbumPlacement(mine: ["Summer Trip"]),
+                      unfiled: unfiled).first ?? ""
+    }
+
+    /// Where a photo in no album would land -- the other half of the album layout, and
+    /// on a real library much the bigger half.
+    private var unfiledExample: String {
+        relativePath(creationDate: Date(),
+                     filename: "IMG_5678.HEIC",
+                     role: .primary,
+                     layout: layout,
+                     datePrefix: datePrefix,
+                     unfiled: unfiled)
     }
 
     /// Compact readout of what File Options is currently set to.
     private var optionsSummary: String {
         var parts = [layout.title]
+        if layout == .albumFolders, unfiled == .ownFolder { parts.append("No Album folder") }
         if datePrefix { parts.append("dated names") }
         if includeOriginals { parts.append("+ originals") }
         if writeFinderTags { parts.append("tags") }

@@ -1,5 +1,90 @@
 # Changelog
 
+## 1.5
+
+**Albums can be folders now, not just Finder tags.**
+
+- **New "Album folders" layout**, beside date folders and one folder in File Options.
+  Your albums become directories: `Albums/Summer Trip/IMG_1234.HEIC`. Until now album
+  membership survived a download only as a Finder tag, which works but is invisible to
+  anything that is not Finder — a NAS, another machine, a photo indexer walking the tree.
+- **Shared albums are kept in their own tree**, `Shared Albums/Family/…`, rather than
+  mixed in with your own. They are not equivalent: Apple stores downscaled copies in a
+  shared album, about 2048px and 720p for video, so filing them next to full-resolution
+  originals would produce a folder that looks like a backup of those photos and is not
+  one.
+- **Photos in no album are date-foldered, and you choose where.** On a real library
+  these are most of the photos, so where they go decides what the destination looks
+  like — which is not a call to make on someone's behalf. **File Options → Photos in
+  no album** offers date folders at the top level, so the backup reads as the dated
+  tree it mostly is with album folders beside it (the default, and what a NAS photo
+  indexer pointed at the root expects), or a single `No Album` folder that keeps
+  everything uncurated behind one door. The example line under the picker shows the
+  path you will actually get. Either way it is foldered by date: 30,000 files in one
+  directory is not something you can open. The choice only moves photos in *no* album,
+  so changing it never re-files the album folders, and the index means it never
+  re-downloads anything.
+- **A photo in five albums appears in five folders and takes the space of one.** The
+  first copy is downloaded, the rest are hardlinks to it; deleting one leaves the others
+  intact. Shares that refuse hardlinks get real copies, which costs space but is never
+  wrong. The pre-download size estimate assumes copies, so on a local disk the actual
+  figure comes in under what it said.
+- **Album names are sanitised like filenames.** An album called `Trip 9/12` writes to
+  `Trip 9_12` instead of making a `Trip 9` subdirectory, and two albums with the same
+  title share one folder rather than producing `Trip` and `Trip (2)`.
+- **The first scan of a big library no longer blocks the Download button for a
+  minute.** `PHAssetResource.assetResources(for:)` costs 1.75ms per asset — measured,
+  and 99.8% of the comparison — which on a 37,000-item library is over a minute before
+  anything could be clicked. When the destination is empty and the index has no rows,
+  every photo is new whatever it is called, so that answer is published immediately and
+  the sizes are filled in afterwards: the button is live in about two seconds, and the
+  status line reads "37,782 new · measuring 23,500 of 37,782…" while the figures
+  arrive. Downloading during that is fine — the list is already exact.
+- **Every rescan after the first is instant.** The same 1.75ms-per-asset call was being
+  paid again on every rescan, and a session rescans whenever you pick an album, change a
+  file option or finish a download — the same question, the same answer, a minute at a
+  time. Each photo's resource facts are now kept for the session, keyed on the photo and
+  its modification date, so an edited photo is re-read and nothing else is. Measured on a
+  37,782-item library: first comparison 60.9 seconds, the next 0.28. About 10 MB held at
+  that size, released when the app quits.
+- **The scan reports progress instead of looking hung.** Both long phases had progress
+  callbacks that were being discarded, so the line sat on one unchanging "Comparing
+  37,782 items…" for the whole minute. It now counts up, and the Download button says
+  "Checking folder…" with a spinner rather than being grey for no stated reason.
+- **Fixed: with a destination remembered from last launch, nothing was ever compared.**
+  The analysis was triggered by the album changing, but the assets it needs arrive
+  about a second later, so it gave up on an empty list and was never asked again. The
+  status line stayed blank and the figures never appeared. It now runs when the assets
+  arrive.
+- **Fixed: a syncing library restarted the scan over and over.** iCloud sync fires
+  library changes, which re-select the current album and re-fetch an identical list of
+  assets; each one started the comparison again from zero, so on a big library it never
+  reached the end and the size figures never appeared. The list is now compared before
+  anything is restarted.
+- **Fixed: selecting photos did not change the size or the space warning.** Both read
+  the whole album's total, so selecting a single photo still reported "37,781 new
+  (311.49 GB) · not enough". They now follow the selection, from per-asset figures the
+  scan already had — no rescan, a dictionary lookup per selected photo.
+- **The space line says which volume, and how far short.** `102.4 GB free` became
+  `102.4 GB free on Photos NAS`, and a run that cannot fit now states the gap —
+  `209.1 GB short on Photos NAS — 102.4 GB free` — instead of leaving the subtraction
+  to the reader. It still never claims a run *will* fit while any size is unknown.
+- **The Download button explains why it is grey** when hovered: no destination chosen,
+  still checking, nothing selected, or everything already downloaded.
+- **File Options now shows where a photo will land**, under the layout picker:
+  `Albums/Summer Trip/IMG_1234.HEIC`. It is generated by the same function that writes
+  the files, so it follows the date-prefix toggle as well. The static per-layout
+  descriptions it replaces were never displayed by anything and had already drifted —
+  they showed `IMG_1234.HEIC` while dated filenames were being written.
+- **Photos already at the destination carry a green tick on their tile.** The count in
+  the status bar answers "how many", which is not the question you have while scrolling
+  a library. The tick only appears once a destination has been scanned; before that the
+  app knows nothing either way and shows nothing.
+- **Adding a photo to an album after it is downloaded does not re-file it.** The index
+  already has that photo, which is the same mechanism that keeps everything else from
+  being fetched twice. Deleting `.icloudgui-index.tsv` and rescanning fills in the
+  missing album folders from the copies already on disk, without re-downloading them.
+
 ## 1.4.1
 
 **"Check for Updates…" no longer tells Homebrew users to do the wrong thing.**

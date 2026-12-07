@@ -208,15 +208,19 @@ Files land as `Destination/YYYY/YYYY-MM-DD/IMG_1234.HEIC`.
 
 ## Folder layout
 
-Two options, both in the **File Options** menu in the toolbar:
+Three options, all in the **File Options** menu in the toolbar:
 
 | Option | Result |
 |---|---|
 | **Date folders** (default) | `2024/2024-03-15/IMG_1234.HEIC` |
 | **One folder** | `IMG_1234.HEIC` — everything side by side |
+| **Album folders** | `Albums/Summer Trip/IMG_1234.HEIC` |
 
-Both are in the **File Options** menu, along with date-prefixed filenames, pre-edit
-originals, and Finder tags.
+They sit in the **File Options** menu, along with date-prefixed filenames, pre-edit
+originals, and Finder tags. The menu shows the **path a photo would actually get** under
+whatever is currently selected, built by calling the same function the downloader calls —
+so it reflects the date-prefix toggle too, and cannot describe a layout the app does not
+implement.
 
 Flat layout makes same-name collisions far more likely (`IMG_0001.HEIC` recurs across
 devices and years). Those get a ` (2)` suffix, and because the index records the name
@@ -225,6 +229,57 @@ actually used, repeat runs stay stable instead of renumbering.
 **Switching layout affects new downloads only.** Files already on disk stay where they
 are — the index knows you already have them, so nothing is re-fetched. Reorganising an
 existing 200 GB backup is a job for `mv`, not a re-download.
+
+### Album folders
+
+Your albums become real folders:
+
+```
+Albums/Summer Trip/IMG_1234.HEIC          your own albums
+Shared Albums/Family/IMG_5678.HEIC        iCloud Shared Albums, kept apart
+2024/2024-03-15/IMG_9012.HEIC             in no album — foldered by date
+```
+
+**Shared albums get their own tree** because they are not the same thing. Apple stores
+downscaled copies in a shared album — around 2048px, video 720p — so filing them beside
+full-resolution originals would quietly produce a folder that looks like a backup and
+is not one. The app says as much in the status bar when a shared album is selected.
+
+**Photos in no album are yours to place.** On a real library they are most of the
+photos, so where they go decides what the destination looks like. **File Options →
+Photos in no album** offers two answers, and the example line under it shows the path
+you will get either way:
+
+| | |
+|---|---|
+| **Date folders at the top level** (default) | `2024/2024-03-15/IMG_9012.HEIC` — the backup reads as the dated tree it mostly is, with album folders beside it. A NAS photo indexer pointed at the root walks it the same way it walks the date-folders layout. |
+| **A "No Album" folder** | `No Album/2024/2024-03-15/IMG_9012.HEIC` — the album folders are the first thing you see and everything uncurated is behind one door. |
+
+Date folders either way: a single flat directory of 30,000 files is not one anyone can
+use. The choice only moves photos in *no* album — a photo that is in one is in
+`Albums/…` regardless, so changing it never re-files your albums.
+
+Changing it later does not re-download anything: the index already lists those photos
+as present. It applies to what you fetch next, like the layout picker above it. If you
+have deleted the index, the old tree will not match the new paths, so point the app at
+the destination and let it rebuild the index before switching.
+
+**A photo in five albums appears in all five and costs one photo's worth of disk.** The
+first copy is downloaded; the rest are hardlinks to it. Delete any one of them and the
+others are untouched. A volume that refuses hardlinks — some SMB shares do — gets real
+copies instead, which is correct and merely larger. The space estimate shown before a
+download assumes copies, so on a local disk the real figure comes in under it.
+
+**Album titles are sanitised on the way to disk.** An album called `Trip 9/12` becomes
+`Trip 9_12` rather than a `Trip 9` subdirectory, and two albums sharing a title produce
+one folder, not a numbered pair of them.
+
+**One limit.** Adding a photo to a new album *after* it has been downloaded does not
+file it into the new folder on the next run: the index already lists that photo as
+present, which is the same mechanism that stops everything else being fetched twice.
+Delete `.icloudgui-index.tsv` from the destination and rescan — matching on filenames
+then finds the album folders that are missing and fills them in, without re-downloading
+anything that is already on disk.
 
 ## Albums
 
@@ -332,7 +387,8 @@ difference is the extra frames.
 **On by default.** Every file is tagged with each album it belongs to, and favourites
 get a `Favorite` tag. Date foldering means an album's photos end up scattered across
 date directories, so the tags are what let you still ask Finder for "everything in
-Summer Trip".
+Summer Trip". (If you would rather have the albums as directories, that is the
+[album folders](#album-folders) layout — the tags are still written either way.)
 
 Album membership is built by walking each album once — around 60 fetches rather than
 tens of thousands of per-asset queries.
@@ -375,6 +431,61 @@ Pick a destination and the app scans it, then tells you what's actually missing 
 is missing** (in File Options) is on by default, so the Download button reads
 `Download 1,247 New` and fetches just those.
 
+The figures follow your **selection**. Select one photo and the line answers for that
+one photo — `1 new (4.2 MB)` — and the space warning is measured against it too. With
+nothing selected it answers for the whole album.
+
+Every photo already at the destination also gets a **green tick in the corner of its
+tile**, so which ones you have is visible while scrolling instead of only as a total.
+The tick appears once a destination has been scanned — before that the app has no idea
+either way, and says nothing rather than guessing.
+
+This works the same whichever layout the files were written in. Album folders are found
+by the same destination scan, so pointing the app at a folder it filled earlier reads
+`Albums/Summer Trip/IMG_1234.HEIC` back as already downloaded.
+
+### Moving the backup to another disk
+
+**Move the whole folder and nothing is re-downloaded.** USB disk to NAS, NAS to a bigger
+NAS, one Mac to another — point the app at the folder in its new home and it reads as
+already downloaded.
+
+Two things make that work. The index records **relative** paths, never
+`/Volumes/Old USB/...`, so the same tree means the same rows wherever it is mounted. And
+the index lives **inside the folder** as `.icloudgui-index.tsv`, so it travels with the
+photos — Finder, `cp -a`, `rsync` and `ditto` all copy it, because it is a normal file
+that merely starts with a dot.
+
+What to avoid:
+
+- **Copying only the visible subfolders.** Leave `.icloudgui-index.tsv` behind and the
+  app falls back to matching filenames. Nothing is lost and no mass re-download happens,
+  but two photos from different devices that share a name and a date can no longer be
+  told apart. Copy the folder itself, not its contents.
+- **Reorganising the tree.** Moving `2024/` out one level, or renaming an album folder by
+  hand, makes those paths stop matching and the photos inside them get fetched again.
+  The layout is the index's addressing scheme.
+- **Keeping two copies in use.** Each destination has its own index. Download to the USB
+  disk, copy to the NAS, then keep downloading to both and each one tracks only what it
+  was given.
+
+Rows whose file has gone are dropped on the next scan, so deleting photos from the
+backup makes them eligible again rather than leaving the index lying about them.
+
+### "102 GB free" — free where?
+
+The space figure is for **the volume the destination is on**, and it says which one:
+`102.4 GB free on Photos NAS`. That matters when the destination is a share or a USB
+disk, because the Mac's own free space says nothing about whether the backup will fit.
+
+When the download is known to be bigger than the space left, the line turns red and
+states the gap rather than leaving you to subtract: `209.1 GB short on Photos NAS —
+102.4 GB free`. Hovering spells it out in full, including whether the figure is exact or
+a floor.
+
+It will tell you a run **cannot** fit. It never tells you one **will** fit: while any
+file's size is still unknown, that is not something it can honestly claim.
+
 ### How it decides, and why there's an index file
 
 The **filesystem is the source of truth.** Alongside it, the app keeps an append-only
@@ -409,6 +520,18 @@ The app does **one bulk directory scan** rather than checking each expected file
 SMB, 40,000 individual existence checks is 40,000 network round trips; one enumeration
 is a handful of directory reads. Already-downloaded photos are then settled from the
 index without touching PhotoKit at all.
+
+### Rescanning is cheap after the first time
+
+Working out what a photo would be called means asking PhotoKit for its resources, which
+costs about 1.75ms — fine once, and the whole of the wait on a big library: 61 seconds
+for 37,782 photos. A session then rescans every time you pick an album, change a file
+option or finish a download, asking the same question again for the same answer.
+
+Those facts are kept for as long as the app is open, keyed on the photo and the date it
+was last modified, so an edited photo is read again and nothing else is. On that same
+37,782-item library the first comparison took 60.9 seconds and the next one 0.28. The
+cache is around 10 MB at that size and goes away when you quit.
 
 ## The library stays live
 
