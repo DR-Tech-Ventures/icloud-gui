@@ -150,8 +150,8 @@ Release notes come from the `## $VERSION` section of `CHANGELOG.md`, so what shi
 described in one place rather than typed a second time into a `gh` command.
 
 Everything is checked before the first round trip to Apple — on `main`, clean tree, in
-sync with `origin`, version not already tagged, changelog section present, tap checkout
-present and clean. Finding a missing changelog section after notarisation wastes several
+sync with `origin`, version not already tagged, `CFBundleVersion` moved since the last
+release tag, changelog section present, tap checkout present and clean. Finding a missing changelog section after notarisation wastes several
 minutes, so it is found first.
 
 ```bash
