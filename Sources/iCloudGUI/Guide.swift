@@ -127,7 +127,7 @@ struct GuideSheet: View {
                           body: "A full library is bigger than most people expect — a real 35,000-item library measured around 204 GB, averaging 5.8 MB per item. Free space on the destination is shown in the bar under the grid, and turns orange below 25 GB. If it will not fit, point at a NAS instead of your home folder.\n\nRunning out mid-way is not destructive: finished files stay valid and \"Only download what is missing\" resumes exactly where it stopped."),
                 GuideItem(symbol: "moon.zzz",
                           title: "Your Mac stays awake while downloading",
-                          body: "A large backup runs for hours, so the app prevents idle sleep until it finishes. Closing the lid still sleeps the machine — no app can override that — so leave it open for an overnight run."),
+                          body: "A large backup runs for hours, so the app prevents idle sleep until it finishes. Closing the lid still sleeps the machine — no app can override that — so leave it open for an overnight run.\n\nIf it does sleep, the run survives it. Each file gets five attempts, and repeated failures pause the run instead of racing through the rest of your library failing every item. It carries on by itself once the connection is back, and the pause is written to the run log so a gap overnight is explained afterwards."),
                 GuideItem(symbol: "arrow.down.circle.fill",
                           title: "4 · Download",
                           body: "Two progress bars: one for the whole run, and one for the file currently transferring — so a large video shows movement instead of appearing stuck. Cancel at any point; a half-written photo is never left behind."),

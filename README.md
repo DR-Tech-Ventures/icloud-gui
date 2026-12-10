@@ -589,6 +589,25 @@ activity assertion for the duration of a download and releases it when finished.
 **Closing the lid still sleeps the machine** — that is not something an app can override.
 Leave the lid open, or set Energy Saver to prevent sleep, for an overnight run.
 
+### A run survives a sleep
+
+Sleep used to end a run in everything but name. The transfers in flight failed when the
+connection went, and the queue then served the rest of the library to a network that was
+not back yet — thousands of "failed" items in seconds, nearly every one of which would
+have succeeded a minute later.
+
+Each file now gets up to five attempts, and **three failures in a row pause the whole run**
+rather than spending it. The wait before the next attempt grows 5s → 15s → 30s → 60s until
+something succeeds; waking the Mac cuts the current wait short rather than sitting it out.
+The status bar says **Paused — waiting for the connection**, and both the pause and the
+resume are written to `.icloudgui-log.txt`, so a gap in an overnight run is explained the
+next morning.
+
+Attempts are not spent while the Mac is asleep — the process is suspended, so nothing runs
+— which leaves all five for the gap that is actually visible to the app: the few seconds
+Wi-Fi takes to reassociate after waking. The same gate covers a dropped Wi-Fi link or
+iCloud throttling, which from inside a transfer look no different from a sleep.
+
 ## Re-running is safe
 
 Downloads stream to a `.part` file and are renamed only on success, so an interrupted

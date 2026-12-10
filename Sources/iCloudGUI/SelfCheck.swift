@@ -98,6 +98,7 @@ enum SelfCheck {
         checkIncremental()
         checkScanner()
         checkGrouping()
+        checkDownloadGate()
 
         print("\nself-check: all \(passed) assertions passed")
         exit(0)
@@ -831,6 +832,87 @@ enum SelfCheck {
         expect(Updates.releasePage("https://evil.example/github.com/x") == nil,
                "github.com in the path does not make it the host")
         expect(Updates.releasePage("") == nil, "an empty string is refused")
+    }
+
+    // MARK: - Pausing through a sleep
+
+    /// Collects the gate's pause callbacks, which arrive from whichever transfer
+    /// tripped it rather than from this thread.
+    private final class Pauses: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [Bool] = []
+        func append(_ value: Bool) { lock.lock(); values.append(value); lock.unlock() }
+        var all: [Bool] { lock.lock(); defer { lock.unlock() }; return values }
+    }
+
+    /// The gate is what stands between one closed lid and a run full of failures, so its
+    /// state machine is asserted rather than trusted.
+    ///
+    /// Bridged with a semaphore because the rest of this file is synchronous and runs
+    /// before the app exists. Blocking this thread is safe precisely because nothing in
+    /// here touches the main actor -- and with it blocked, `expect`'s counter still has
+    /// only one thread reaching it.
+    private static func checkDownloadGate() {
+        let finished = DispatchSemaphore(value: 0)
+        let pauses = Pauses()
+
+        Task {
+            let gate = DownloadGate { pauses.append($0) }
+
+            // Two failures are two bad assets, not an outage: nothing is held back.
+            await gate.failed()
+            await gate.failed()
+            var paused = await gate.isPaused
+            expect(!paused, "two failures in a row do not pause the run")
+            await gate.waitUntilOpen()   // returns at once, or this check hangs
+
+            await gate.failed()
+            paused = await gate.isPaused
+            expect(paused, "\(DownloadGate.strikesBeforePause) failures in a row pause the run")
+
+            // The other three transfers in flight are failing from the same cause.
+            // One outage, not four: they must not each stretch the wait or report a
+            // pause of their own.
+            await gate.failed()
+            await gate.failed()
+
+            // Park a waiter on the shut gate, then wake it the way coming back from
+            // sleep does. The elapsed time has to show both halves: that it really
+            // blocked, and that it did not sit out the remaining five seconds.
+            let waiter = Task {
+                let clock = ContinuousClock()
+                return await clock.measure { await gate.waitUntilOpen() }
+            }
+            try? await Task.sleep(for: .milliseconds(400))
+            await gate.wake()
+            let held = await waiter.value
+            expect(held > .milliseconds(300), "a shut gate holds transfers back, waited \(held)")
+            expect(held < .seconds(4), "waking opens the gate early, waited \(held)")
+            paused = await gate.isPaused
+            expect(!paused, "waking resumes the run")
+
+            // Strikes survive the reopening, so the first failure after it shuts the
+            // gate again -- for longer. This is the escalation that stops a dead
+            // connection being retried every five seconds for an hour.
+            await gate.failed()
+            paused = await gate.isPaused
+            expect(paused, "a failure straight after resuming shuts the gate again")
+
+            // One success says the connection is back: the tally starts over.
+            await gate.succeeded()
+            paused = await gate.isPaused
+            expect(!paused, "a success opens the gate")
+            await gate.failed()
+            await gate.failed()
+            paused = await gate.isPaused
+            expect(!paused, "a success forgets the earlier strikes")
+
+            expect(pauses.all == [true, false, true, false],
+                   "each pause and resume is reported exactly once, got \(pauses.all)")
+            finished.signal()
+        }
+
+        finished.wait()
     }
 
     // nonisolated(unsafe) because this whole enum runs on one thread before the app

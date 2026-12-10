@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.6
+
+**A run survives the laptop going to sleep.**
+
+- **Sleep no longer takes the rest of the run with it.** Idle sleep was already held off
+  for the duration of a download, but closing the lid sleeps the machine regardless and
+  no app can prevent that. What followed was the real damage: the four transfers in
+  flight failed when the connection went, and the queue then served every remaining
+  asset to a network that was not back yet, at the speed of failure. One closed lid could
+  turn an overnight 35,000-item run into thousands of "failed" rows, nearly all of them
+  items that would have succeeded a minute later.
+- **Each file gets up to five attempts**, retried in place rather than requeued — the
+  index of what is already on disk is a snapshot taken before the run, so an asset put
+  back on the queue half-written would not recognise its own output and would write a
+  second copy of it.
+- **Three failures in a row pause the whole run**, including the assets not yet started,
+  and the wait before the next attempt grows 5s → 15s → 30s → 60s until something
+  succeeds. Concurrent failures count as one outage, not four. Waking the Mac cuts the
+  current wait short instead of sitting out the remainder of a wait that was entered
+  before the machine slept.
+- **The pause is visible and recorded.** The status bar says *Paused — waiting for the
+  connection*, and the pause, the resume and the sleep itself are written to
+  `.icloudgui-log.txt` beside the photos, so a gap in an overnight run is explained
+  afterwards rather than only while it is happening.
+- Nothing about this is specific to sleep: a dropped Wi-Fi link and iCloud throttling look
+  identical from inside a transfer, and are now handled the same way.
+
 ## 1.5
 
 **Albums can be folders now, not just Finder tags.**

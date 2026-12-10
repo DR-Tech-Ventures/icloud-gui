@@ -405,7 +405,13 @@ struct ContentView: View {
                         .frame(width: 160)
                     Text("\(downloader.progress.completed)/\(downloader.progress.total)")
                         .monospacedDigit().font(.callout).foregroundStyle(.secondary)
-                    if !downloader.progress.currentFile.isEmpty {
+                    // Shown instead of the filename, not beside it: while the gate is
+                    // shut nothing is transferring, so a per-file bar would be a lie.
+                    if downloader.progress.isPaused {
+                        Image(systemName: "pause.circle.fill").foregroundStyle(.orange)
+                        Text("Paused — waiting for the connection, retrying shortly")
+                            .font(.callout).foregroundStyle(.orange).lineLimit(1)
+                    } else if !downloader.progress.currentFile.isEmpty {
                         Text(downloader.progress.currentFile)
                             .font(.caption).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle)
