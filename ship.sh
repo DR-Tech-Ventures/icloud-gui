@@ -91,6 +91,34 @@ Bump CFBundleShortVersionString and CFBundleVersion in build.sh, and add a
 '## $VERSION' section to CHANGELOG.md, through a pull request to main."
 fi
 
+# The build number is the other half of the version and nothing above looks at it, so a
+# pull request that bumps CFBundleShortVersionString and leaves CFBundleVersion behind
+# passes every check here. macOS tells builds apart by CFBundleVersion, not by the
+# marketing version, so two releases sharing one are a single build to Launch Services
+# and in every crash report. 1.6 was bumped with 1.5's build number still in place, and
+# a plist read by eye during the release was the only thing between that and a published
+# release whose build number names its predecessor.
+#
+# ponytail: compares against the highest v* tag rather than the tag reachable from HEAD,
+# which holds while every release is cut from main. If a release ever comes off a
+# maintenance branch, switch to `git describe --tags --abbrev=0`.
+bundle_version() { sed -n 's|.*<key>CFBundleVersion</key> *<string>\(.*\)</string>.*|\1|p' | head -1; }
+BUILD_NUM="$(bundle_version < build.sh)"
+[ -n "${BUILD_NUM:-}" ] || die "Could not read CFBundleVersion from build.sh."
+# No tag at all means this is the first release, which has nothing to have moved from.
+PREV_TAG="$(git tag --list 'v*' --sort=-v:refname | head -1)"
+if [ -n "$PREV_TAG" ]; then
+    PREV_BUILD_NUM="$(git show "$PREV_TAG:build.sh" | bundle_version)"
+    [ "$BUILD_NUM" != "$PREV_BUILD_NUM" ] \
+        || die "CFBundleVersion in build.sh is still $BUILD_NUM, the build number $PREV_TAG shipped.
+Bump CFBundleVersion and CFBundleShortVersionString in build.sh together, through a
+pull request to main -- a release that reuses a build number is the release before it
+as far as macOS is concerned."
+    say "Build number: $BUILD_NUM ($PREV_TAG was ${PREV_BUILD_NUM:-unknown})"
+else
+    say "Build number: $BUILD_NUM"
+fi
+
 # Release notes come out of the changelog, so there is one source of truth for what
 # changed rather than notes typed a second time into the gh command.
 NOTES="$(awk -v v="$VERSION" '$0=="## "v {f=1;next} /^## / && f {exit} f' CHANGELOG.md)"
