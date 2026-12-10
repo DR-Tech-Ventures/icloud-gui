@@ -11,6 +11,25 @@ enum Probe {
         exit(0)
     }
 
+    /// Diagnostic: what the app thinks the power situation is.
+    ///
+    /// Worth a flag of its own because "it stopped overnight" and "it was on battery"
+    /// are the same report read a day apart, and because this is the one way to see
+    /// what IOKit says from inside the signed bundle rather than from a scratch binary.
+    static func power() -> Never {
+        let state = currentPowerState()
+        let lines = ["state: \(state)",
+                     "line:  \(state.isBattery ? state.shortLine : "(nothing shown)")",
+                     "log:   \(state.logLine)",
+                     "colour: \(state.isPressing ? "orange" : "plain")",
+                     "low power mode: \(ProcessInfo.processInfo.isLowPowerModeEnabled)"]
+        let text = lines.joined(separator: "\n") + "\n"
+        print(text, terminator: "")
+        try? text.write(to: URL(fileURLWithPath: "/tmp/icloudgui-power.txt"),
+                        atomically: true, encoding: .utf8)
+        exit(0)
+    }
+
     /// Diagnostic: dump what collections this library actually contains.
     static func albums() -> Never {
         var lines: [String] = []

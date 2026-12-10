@@ -27,6 +27,25 @@
 - Nothing about this is specific to sleep: a dropped Wi-Fi link and iCloud throttling look
   identical from inside a transfer, and are now handled the same way.
 
+**And it says so before the run, while there is still something you can do about it.**
+
+- **The bar under the grid shows the power situation** — *on battery · 54% · about 2h 10m
+  left* — beside the free-space figure, turning orange under an hour of charge or below a
+  fifth of the battery. Read from IOKit and updated the moment the adapter comes or goes,
+  so unplugging mid-run shows up straight away. **Low Power Mode** is called out as well,
+  because it throttles exactly the kind of background work a long download is.
+- **A Mac with no battery is never warned about running on one.** A desktop reports no
+  battery source at all, and the reading is written so that this is the case it gets
+  right, not the one it guesses at.
+- **The run log records which power the run started on**, and the power state at the
+  moment the Mac went to sleep.
+- Preventing idle sleep works on battery as well as on the adapter, and always did.
+  Closing the lid and a flat battery are not preventable by any app — the stronger system
+  assertion is documented as AC-only — so the app now says this plainly in the guide
+  rather than leaving it to be discovered overnight.
+- `--power` joins the diagnostic flags: battery or adapter, charge, time left, and the
+  line the status bar would show.
+
 ## 1.5
 
 **Albums can be folders now, not just Finder tags.**

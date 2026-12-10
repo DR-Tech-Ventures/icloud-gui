@@ -148,6 +148,9 @@ final class Downloader: ObservableObject {
                                includeUnmodifiedOriginals ? "with-originals" : "edited-only",
                                writeFinderTags ? "tags" : "no-tags"]
                         .compactMap { $0 }.joined(separator: " "))
+        // Which power the run started on, because "it stopped overnight" and "it was on
+        // battery" are the same sentence read a day apart.
+        log?.note("power: \(currentPowerState().logLine)")
 
         task = Task { [weak self] in
             await self?.run(assets: assets,
@@ -187,7 +190,9 @@ final class Downloader: ObservableObject {
         let observers = [
             center.addObserver(forName: NSWorkspace.willSleepNotification,
                                object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.log?.note("system going to sleep mid-run") }
+                Task { @MainActor in
+                    self?.log?.note("system going to sleep mid-run (\(currentPowerState().logLine))")
+                }
             },
             center.addObserver(forName: NSWorkspace.didWakeNotification,
                                object: nil, queue: .main) { [weak self] _ in

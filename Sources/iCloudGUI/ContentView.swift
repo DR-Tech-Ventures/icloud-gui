@@ -5,6 +5,8 @@ struct ContentView: View {
     @StateObject private var store = PhotoStore()
     @StateObject private var downloader = Downloader()
     @StateObject private var dest = DestinationModel()
+    /// Shared rather than owned: one subscription to IOKit for the app.
+    @ObservedObject private var power = PowerMonitor.shared
 
     @AppStorage("destinationPath") private var destinationPath = ""
     @AppStorage("includeOriginals") private var includeOriginals = false
@@ -482,6 +484,31 @@ struct ContentView: View {
                 .help(spaceHelp(volume: volume, needed: needed, short: space.short))
                 .fixedSize()
         }
+        // Said here because here is where there is still something to do about it. The
+        // app holds off idle sleep on battery as well as on the adapter, but nothing it
+        // can assert survives a lid closing or a battery running out.
+        if power.state.isBattery {
+            Text("· " + power.state.shortLine)
+                .font(.callout)
+                .foregroundStyle(power.state.isPressing ? .orange : .secondary)
+                .help(powerHelp)
+                .fixedSize()
+        }
+        if power.lowPowerMode {
+            Text("· Low Power Mode")
+                .font(.callout).foregroundStyle(.orange).lineLimit(1)
+                .help("Low Power Mode throttles background work, which is what a long download looks like to the system. Turning it off in System Settings → Battery makes a big run faster.")
+        }
+    }
+
+    /// The long form of the power line, where there is room to spell out what the app
+    /// can and cannot do about sleep.
+    private var powerHelp: String {
+        let canAndCannot = "The app holds off idle sleep while downloading, on battery as well as on the adapter. "
+            + "It cannot override closing the lid or the battery running out — both sleep the Mac, and a sleeping Mac transfers nothing. "
+            + "A run interrupted that way is not lost: it pauses, retries when the connection returns, and anything still missing is picked up by the next run."
+        guard case let .battery(_, minutes) = power.state, let minutes else { return canAndCannot }
+        return "About \(minutes) minutes of charge left. " + canAndCannot
     }
 
     /// The long form of the space line, where there is room to spell it out.

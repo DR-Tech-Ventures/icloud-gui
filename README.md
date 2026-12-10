@@ -608,6 +608,32 @@ Attempts are not spent while the Mac is asleep — the process is suspended, so 
 Wi-Fi takes to reassociate after waking. The same gate covers a dropped Wi-Fi link or
 iCloud throttling, which from inside a transfer look no different from a sleep.
 
+### The app tells you when you are on battery
+
+The bar under the grid shows **on battery · 54% · about 2h 10m left** whenever the adapter
+is out, beside the free-space figure, and turns orange when there is under an hour of
+charge or less than a fifth of the battery. Low Power Mode is called out too: it throttles
+background work, which is what a long download is as far as the system is concerned.
+
+The state is read from IOKit and updated the moment the adapter comes or goes, so
+unplugging mid-run is visible straight away rather than at the end. Which power the run
+started on is written to `.icloudgui-log.txt`, along with the sleep itself — *it stopped
+overnight* and *it was on battery* are the same report read a day apart.
+
+A Mac with no battery is never warned about running on one.
+
+### What no setting can fix
+
+Preventing idle sleep works on battery as well as on the adapter, and the app does it for
+the length of a run. Nothing an app can assert survives **closing the lid** or the
+**battery running out** — both sleep the Mac, and a sleeping Mac transfers nothing. The
+stronger of the two system assertions (`caffeinate -s`, "prevent the system from
+sleeping") is documented as valid only on AC power, so there is nothing stronger to reach
+for on battery.
+
+For a full-library run: plug in, leave the lid open. The app's job is to make the other
+outcome survivable rather than to pretend it can be prevented.
+
 ## Re-running is safe
 
 Downloads stream to a `.part` file and are renamed only on success, so an interrupted

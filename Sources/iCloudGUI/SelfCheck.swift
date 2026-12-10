@@ -99,6 +99,7 @@ enum SelfCheck {
         checkScanner()
         checkGrouping()
         checkDownloadGate()
+        checkPower()
 
         print("\nself-check: all \(passed) assertions passed")
         exit(0)
@@ -832,6 +833,87 @@ enum SelfCheck {
         expect(Updates.releasePage("https://evil.example/github.com/x") == nil,
                "github.com in the path does not make it the host")
         expect(Updates.releasePage("") == nil, "an empty string is refused")
+    }
+
+    // MARK: - Power
+
+    /// Asserted off crafted IOKit dictionaries because the alternative is unplugging a
+    /// laptop, and because the case that matters most cannot be reproduced on one at
+    /// all: a desktop, which reports no battery and must never be warned about running
+    /// on one.
+    private static func checkPower() {
+        func source(_ pairs: [String: Any]) -> [String: Any] {
+            pairs.merging([kIOPSTypeKey: kIOPSInternalBatteryType,
+                           kIOPSIsPresentKey: true]) { mine, _ in mine }
+        }
+        let onBattery = source([kIOPSPowerSourceStateKey: kIOPSBatteryPowerValue,
+                                kIOPSCurrentCapacityKey: 54,
+                                kIOPSMaxCapacityKey: 100,
+                                kIOPSTimeToEmptyKey: 130])
+
+        expect(powerState(sources: []) == .wired,
+               "a Mac with no battery is never on battery")
+        expect(powerState(sources: [source([kIOPSTypeKey: "UPS",
+                                            kIOPSPowerSourceStateKey: kIOPSBatteryPowerValue])])
+                   == .wired,
+               "something that is not the internal battery is not the internal battery")
+        expect(powerState(sources: [source([kIOPSPowerSourceStateKey: kIOPSACPowerValue,
+                                            kIOPSCurrentCapacityKey: 54])]) == .wired,
+               "a laptop on the adapter is wired")
+        expect(powerState(sources: [source([kIOPSPowerSourceStateKey: kIOPSBatteryPowerValue,
+                                            kIOPSIsPresentKey: false])]) == .wired,
+               "a battery that is not present is not a battery")
+
+        expect(powerState(sources: [onBattery]) == .battery(percent: 54, minutesRemaining: 130),
+               "a discharging laptop reports its charge and the time left")
+        // IOKit says -1 while it works the figure out, which it does every time the
+        // load changes sharply -- which is exactly what starting a download is.
+        var calculating = onBattery
+        calculating[kIOPSTimeToEmptyKey] = -1
+        expect(powerState(sources: [calculating]) == .battery(percent: 54, minutesRemaining: nil),
+               "an unknown time remaining is unknown, not zero")
+
+        // Capacity is a percentage on every Mac seen so far, but the pair is what the
+        // API documents, and dividing by the wrong one of them silently reads 2400%.
+        expect(powerState(sources: [source([kIOPSPowerSourceStateKey: kIOPSBatteryPowerValue,
+                                            kIOPSCurrentCapacityKey: 2400,
+                                            kIOPSMaxCapacityKey: 4800])])
+                   == .battery(percent: 50, minutesRemaining: nil),
+               "charge is a fraction of capacity, not a raw figure")
+        expect(powerState(sources: [source([kIOPSPowerSourceStateKey: kIOPSBatteryPowerValue,
+                                            kIOPSCurrentCapacityKey: 10,
+                                            kIOPSMaxCapacityKey: 0])])
+                   == .battery(percent: 0, minutesRemaining: nil),
+               "a nonsense capacity does not divide by zero")
+
+        // Orange is for a run that is going to be cut short, not for being unplugged.
+        expect(!PowerState.wired.isPressing, "being plugged in is never pressing")
+        expect(!PowerState.battery(percent: 80, minutesRemaining: 240).isPressing,
+               "four hours of charge is not pressing")
+        expect(PowerState.battery(percent: 80, minutesRemaining: 55).isPressing,
+               "under an hour of charge is pressing even at 80%")
+        expect(PowerState.battery(percent: 15, minutesRemaining: nil).isPressing,
+               "a nearly flat battery is pressing with no estimate at all")
+
+        expect(PowerState.battery(percent: 54, minutesRemaining: 130).shortLine
+                   == "on battery · 54% · about 2h 10m left",
+               "got \(PowerState.battery(percent: 54, minutesRemaining: 130).shortLine)")
+        expect(PowerState.battery(percent: 54, minutesRemaining: 45).shortLine
+                   == "on battery · 54% · about 45m left",
+               "under an hour is not written as 0h")
+        expect(PowerState.battery(percent: 54, minutesRemaining: nil).shortLine
+                   == "on battery · 54%",
+               "no estimate leaves the line at the charge")
+        expect(PowerState.wired.shortLine.isEmpty, "a wired Mac says nothing")
+
+        // And the real reader, against this machine, whatever it is: the one assertion
+        // here that would catch the dictionary keys changing under us.
+        let live = currentPowerState()
+        if case let .battery(percent, _) = live {
+            expect(percent > 0, "a live battery reading is a real percentage, got \(percent)")
+        } else {
+            expect(live == .wired, "a live reading is one of the two states")
+        }
     }
 
     // MARK: - Pausing through a sleep
