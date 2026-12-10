@@ -6,6 +6,7 @@ struct iCloudGUIApp: App {
         if CommandLine.arguments.contains("--self-check") { SelfCheck.run() }
         if CommandLine.arguments.contains("--probe") { Probe.run() }
         if CommandLine.arguments.contains("--status") { Probe.status() }
+        if CommandLine.arguments.contains("--power") { Probe.power() }
         if CommandLine.arguments.contains("--albums") { Probe.albums() }
         if CommandLine.arguments.contains("--hidden") { Probe.hidden() }
         if CommandLine.arguments.contains("--extras") { Probe.extras() }

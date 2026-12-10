@@ -131,6 +131,7 @@ There are diagnostic flags for the parts that need a real library. They print to
 | `--hidden` | Why the Hidden album is empty. |
 | `--extras` | Burst frames, UUID filenames, favourites, locations. |
 | `--size` | Estimated size of a full backup. |
+| `--power` | Battery or adapter, charge, time left, and the line the status bar would show. |
 | `--updates` | The update check, without the menu item: the request, GitHub's response shape and the version comparison. |
 | `--shot 1280x840` | Captures the window to `/tmp/icg-shot.png`. Needs the Screen Recording permission. |
 | `--demo` | Generic album names and generated tiles, for screenshots. |

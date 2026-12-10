@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Photos
 
@@ -12,6 +13,9 @@ struct DownloadProgress {
     var finishedMessage: String?
     /// 0...1 for the file currently streaming, nil when nothing is mid-flight.
     var currentFileFraction: Double?
+    /// True while the run is holding off after repeated failures -- a connection that
+    /// has gone away, which on a laptop almost always means it slept.
+    var isPaused = false
 }
 
 struct DownloadFailure: Identifiable {
@@ -19,6 +23,81 @@ struct DownloadFailure: Identifiable {
     let filename: String
     let assetID: String
     let reason: String
+}
+
+/// The whole run's shared response to a connection that has gone away.
+///
+/// Sleep, a dropped Wi-Fi link and iCloud throttling look identical from here: the
+/// transfer in flight fails at once, and so does every transfer started after it. With
+/// nothing to hold them back the drain loop empties the queue at the speed of failure,
+/// which is how one closed lid turned an overnight run into thousands of "failed" rows
+/// -- nearly all of them items that would have succeeded a minute later.
+///
+/// Three failures in a row shut the gate; one success opens it and forgets them.
+/// Shutting again with no success in between lengthens the wait: 5s, 15s, 30s, 60s.
+/// The waits are measured on `ContinuousClock`, which keeps counting while the Mac is
+/// asleep, so a wait entered before an overnight sleep has long expired by the time the
+/// machine comes back and the first attempt after waking is the one that counts.
+///
+/// ponytail: strikes are counted without looking at what the error was, so a run where
+/// every asset genuinely fails pays the waits too -- under two minutes spread across a
+/// whole run, against having to know which of PhotoKit's error codes mean "offline".
+/// Ceiling: it cannot tell a vanished network from a vanished destination folder.
+/// Upgrade path: classify the error and only count the connectivity ones.
+actor DownloadGate {
+    /// One corrupt asset fails on its own merits and must not stall the run; three in a
+    /// row means something shared has broken.
+    static let strikesBeforePause = 3
+    private static let waits: [Duration] = [.seconds(5), .seconds(15), .seconds(30),
+                                            .seconds(60)]
+    /// Waiters poll in slices rather than parking on a continuation each: `wake()` and
+    /// cancellation both land within one slice, and there is no bookkeeping to get wrong.
+    private static let slice = Duration.milliseconds(250)
+
+    private let onPause: @Sendable (Bool) -> Void
+    private var strikes = 0
+    private var escalation = 0
+    private var shutUntil: ContinuousClock.Instant?
+
+    init(onPause: @escaping @Sendable (Bool) -> Void = { _ in }) { self.onPause = onPause }
+
+    var isPaused: Bool { shutUntil != nil }
+
+    /// Returns when it is worth trying again. Every attempt passes through here, so a
+    /// shut gate holds back the assets not yet started as well as the retries.
+    func waitUntilOpen() async {
+        while let until = shutUntil, ContinuousClock.now < until {
+            do { try await Task.sleep(for: Self.slice) } catch { return }   // cancelled
+        }
+        if shutUntil != nil { open() }
+    }
+
+    func succeeded() {
+        strikes = 0
+        escalation = 0
+        if shutUntil != nil { open() }
+    }
+
+    func failed() {
+        strikes += 1
+        // Already shut: the other transfers in flight are failing from the same cause,
+        // and four concurrent failures are one outage, not four.
+        guard strikes >= Self.strikesBeforePause, shutUntil == nil else { return }
+        let wait = Self.waits[min(escalation, Self.waits.count - 1)]
+        escalation += 1
+        shutUntil = ContinuousClock.now.advanced(by: wait)
+        onPause(true)
+    }
+
+    /// Waking from sleep is the one event that makes the rest of a wait pointless.
+    func wake() {
+        if shutUntil != nil { open() }
+    }
+
+    private func open() {
+        shutUntil = nil
+        onPause(false)
+    }
 }
 
 @MainActor
@@ -35,6 +114,12 @@ final class Downloader: ObservableObject {
     /// iCloud throttles aggressive parallel pulls, and each in-flight resource
     /// buffers on disk. Four is comfortably faster than serial without tripping it.
     private let maxConcurrent = 4
+
+    /// Attempts per resource before it counts as failed. Attempts are not spent while
+    /// the Mac is asleep -- the process is suspended, so nothing runs -- which leaves
+    /// all five for the gap that is actually visible to the app: the few seconds Wi-Fi
+    /// takes to come back after waking.
+    private nonisolated static let maxAttempts = 5
 
     func cancel() {
         task?.cancel()
@@ -63,6 +148,9 @@ final class Downloader: ObservableObject {
                                includeUnmodifiedOriginals ? "with-originals" : "edited-only",
                                writeFinderTags ? "tags" : "no-tags"]
                         .compactMap { $0 }.joined(separator: " "))
+        // Which power the run started on, because "it stopped overnight" and "it was on
+        // battery" are the same sentence read a day apart.
+        log?.note("power: \(currentPowerState().logLine)")
 
         task = Task { [weak self] in
             await self?.run(assets: assets,
@@ -92,6 +180,31 @@ final class Downloader: ObservableObject {
                       .automaticTerminationDisabled],
             reason: "Downloading photos from iCloud")
         defer { ProcessInfo.processInfo.endActivity(activity) }
+
+        // Lid-close sleep is not preventable, so the run has to survive it instead:
+        // the gate turns the burst of failures either side of a sleep into a pause.
+        let gate = DownloadGate { [weak self] paused in
+            Task { @MainActor in self?.report(paused: paused) }
+        }
+        let center = NSWorkspace.shared.notificationCenter
+        let observers = [
+            center.addObserver(forName: NSWorkspace.willSleepNotification,
+                               object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    self?.log?.note("system going to sleep mid-run (\(currentPowerState().logLine))")
+                }
+            },
+            center.addObserver(forName: NSWorkspace.didWakeNotification,
+                               object: nil, queue: .main) { [weak self] _ in
+                // Without this the run sits out the remainder of a wait it entered
+                // before the machine slept, which by now is telling it nothing.
+                Task { @MainActor in
+                    self?.log?.note("woke from sleep, retrying now")
+                    await gate.wake()
+                }
+            },
+        ]
+        defer { for observer in observers { center.removeObserver(observer) } }
 
         // One pass over the albums up front beats a per-asset membership query.
         // Needed for tags, and unavoidable for the album layout: without it there is
@@ -132,6 +245,7 @@ final class Downloader: ObservableObject {
                                         unfiled: unfiled,
                                         tags: tags,
                                         albums: albums,
+                                        gate: gate,
                                         onFileProgress: reportProgress)
                 }
             }
@@ -149,6 +263,7 @@ final class Downloader: ObservableObject {
 
         ledger?.flush()
         progress.isRunning = false
+        progress.isPaused = false
         progress.currentFileFraction = nil
         progress.finishedMessage = Task.isCancelled
             ? "Cancelled after \(progress.completed) item\(progress.completed == 1 ? "" : "s")."
@@ -170,6 +285,16 @@ final class Downloader: ObservableObject {
         guard progress.isRunning else { return }
         progress.currentFile = file
         progress.currentFileFraction = fraction < 1 ? fraction : nil
+    }
+
+    /// The gate reports from whichever transfer shut it; this is the main-actor side.
+    /// Logged as well as shown: a run that stopped for twenty minutes overnight should
+    /// say so afterwards, not just while it is happening.
+    private func report(paused: Bool) {
+        guard progress.isRunning else { return }
+        progress.isPaused = paused
+        log?.note(paused ? "paused: repeated failures, waiting before the next attempt"
+                         : "resumed")
     }
 
     private func apply(_ outcome: AssetOutcome) {
@@ -231,6 +356,7 @@ final class Downloader: ObservableObject {
         unfiled: UnfiledPlacement,
         tags: [String],
         albums: AlbumPlacement,
+        gate: DownloadGate,
         onFileProgress: @escaping @Sendable (String, Double) -> Void
     ) async -> AssetOutcome {
         var outcome = AssetOutcome()
@@ -268,12 +394,14 @@ final class Downloader: ObservableObject {
                 let relative = remaining.removeFirst()
                 let name = (relative as NSString).lastPathComponent
                 do {
-                    let written = try await write(resource: resource,
-                                                  to: destination.appendingPathComponent(relative),
-                                                  root: destination,
-                                                  creationDate: asset.creationDate,
-                                                  tags: tags,
-                                                  onProgress: { onFileProgress(name, $0) })
+                    let written = try await writeWithRetry(
+                        resource: resource,
+                        to: destination.appendingPathComponent(relative),
+                        root: destination,
+                        creationDate: asset.creationDate,
+                        tags: tags,
+                        gate: gate,
+                        onProgress: { onFileProgress(name, $0) })
                     outcome.bytes += written.bytes
                     if written.tagCount > 0 {
                         outcome.tagsRequested += 1
@@ -284,6 +412,11 @@ final class Downloader: ObservableObject {
                                                        relativePath: written.relativePath))
                     source = destination.appendingPathComponent(written.relativePath)
                 } catch {
+                    // Cancelling is not a failure, and now that a transfer can be
+                    // waiting at the gate when Cancel is pressed, this is the path a
+                    // cancelled run takes out of here. Recording it would put a row per
+                    // in-flight item in the error list and the log.
+                    if Task.isCancelled { return outcome }
                     outcome.failures.append(
                         DownloadFailure(filename: name,
                                         assetID: asset.localIdentifier,
@@ -366,6 +499,42 @@ final class Downloader: ObservableObject {
         let relativePath: String
         let tagged: Bool
         let tagCount: Int
+    }
+
+    /// `write`, attempted up to `maxAttempts` times through the run's gate.
+    ///
+    /// Retrying the write rather than requeueing the asset is deliberate: `existing` is
+    /// a snapshot taken before the run, so an asset put back on the queue after writing
+    /// some of its files would not recognise its own output and would write a second,
+    /// disambiguated copy of it. A retry here resumes exactly one file, and `write`
+    /// clears the `.part` left by the failed attempt before starting over.
+    private nonisolated static func writeWithRetry(
+        resource: PHAssetResource,
+        to target: URL,
+        root: URL,
+        creationDate: Date?,
+        tags: [String],
+        gate: DownloadGate,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> WriteResult {
+        var lastError: Error = CancellationError()
+        for _ in 1...maxAttempts {
+            await gate.waitUntilOpen()
+            if Task.isCancelled { throw CancellationError() }
+            do {
+                let result = try await write(resource: resource, to: target, root: root,
+                                             creationDate: creationDate, tags: tags,
+                                             onProgress: onProgress)
+                await gate.succeeded()
+                return result
+            } catch {
+                lastError = error
+                await gate.failed()
+            }
+        }
+        // Reported with the last attempt's error, which is the one that describes the
+        // state the run is actually in.
+        throw lastError
     }
 
     /// Streams one resource to disk. Writes to a sibling `.part` file and renames
