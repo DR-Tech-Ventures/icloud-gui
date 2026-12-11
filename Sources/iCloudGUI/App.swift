@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct iCloudGUIApp: App {
+    @AppStorage(Updates.autoCheckKey) private var checkUpdatesAtLaunch = false
+
     init() {
         if CommandLine.arguments.contains("--self-check") { SelfCheck.run() }
         if CommandLine.arguments.contains("--probe") { Probe.run() }
@@ -21,6 +23,7 @@ struct iCloudGUIApp: App {
     var body: some Scene {
         WindowGroup("iCloud GUI") {
             ContentView()
+                .task { Updates.checkIfDue() }
         }
         // Comfortably above ContentView's 1180pt minimum, which is itself set by what
         // the toolbar needs: narrower than that and SwiftUI folds trailing items into
@@ -32,9 +35,10 @@ struct iCloudGUIApp: App {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .appInfo) {
                 Button("About iCloud GUI") { About.show() }
-                // The one place the app touches the network, and only when clicked --
-                // see the note at the top of Updates.swift.
+                // The one place the app touches the network: when clicked, or weekly at
+                // launch if this toggle is on (off by default) -- see Updates.swift.
                 Button("Check for Updates…") { Updates.check() }
+                Toggle("Check for Updates Automatically", isOn: $checkUpdatesAtLaunch)
             }
             // Replaces the default Help item so the guide is where people look for it.
             CommandGroup(replacing: .help) {

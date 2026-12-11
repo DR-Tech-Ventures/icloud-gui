@@ -859,6 +859,35 @@ enum SelfCheck {
         expect(!Updates.isNewer("v1.2", than: "1.3"), "a dev build ahead of release is up to date")
 
         checkReleasePage()
+        checkUpdateSchedule()
+        checkHighlights()
+    }
+
+    private static func checkUpdateSchedule() {
+        let now = Date()
+        let day: TimeInterval = 24 * 60 * 60
+        expect(Updates.isDue(last: nil, now: now), "never checked is due")
+        expect(!Updates.isDue(last: now.addingTimeInterval(-6 * day), now: now), "six days ago is not due")
+        expect(Updates.isDue(last: now.addingTimeInterval(-7 * day), now: now), "a week ago is due")
+        expect(Updates.isDue(last: now.addingTimeInterval(day), now: now),
+               "a last check in the future (clock moved back) does not mute it forever")
+    }
+
+    private static func checkHighlights() {
+        let body = """
+            **Year / month folders.**
+
+            - **A new layout, Year / month folders**, files photos as `2026/12/x.HEIC`: a
+              folder per year.
+
+            **A drive the Mac cannot write to is caught before the run.**
+            - **Download checks the destination first.** A drive bought for Windows...
+            """
+        expect(Updates.highlights(body) == ["Year / month folders.",
+                                            "A drive the Mac cannot write to is caught before the run."],
+               "only whole-line bold headlines are taken, not bold list items")
+        expect(Updates.highlights(nil).isEmpty, "a release with no body has no highlights")
+        expect(Updates.highlights("****\n** **").isEmpty, "empty bold markers are not headlines")
     }
 
     /// The release URL goes to `NSWorkspace.shared.open`, so what it accepts is a

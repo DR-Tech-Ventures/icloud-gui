@@ -26,9 +26,10 @@ Worth knowing when judging whether something is a security issue. The app:
 - **Makes exactly one network request of its own, and only when you ask for it.**
   Choosing **iCloud GUI ▸ Check for Updates…** fetches the latest release tag from
   `api.github.com` and compares it with the running version. Nothing about you or your
-  library is sent, nothing is downloaded or installed, and the request is never made on
-  a timer or at launch. Never using that menu item means the app makes no requests of
-  its own at all. All other iCloud traffic is PhotoKit's, inside Apple's frameworks.
+  library is sent, and nothing is downloaded or installed. The same request is made at
+  launch, at most once a week, only if you turn on **iCloud GUI ▸ Check for Updates
+  Automatically** — it is off by default. Leaving that off and never using the menu item
+  means the app makes no requests of its own at all. All other iCloud traffic is PhotoKit's, inside Apple's frameworks.
   The release page offered by that reply is checked to be an `https` URL on `github.com`
   before the app will open it, so a reply from anywhere else cannot choose what gets
   launched.
