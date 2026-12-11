@@ -1,18 +1,21 @@
 import AppKit
 import Foundation
 
-/// "Check for Updates…", and nothing else.
+/// "Check for Updates…", plus an opt-in check at launch.
 ///
-/// This is the only code in the app that opens a network connection, and it runs solely
-/// when someone picks the menu item. That is deliberate: the app's whole claim is that
-/// it reads your library through macOS and sends nothing anywhere, and a background
-/// updater quietly telling a server "this Mac is running iCloud GUI" every few hours
-/// would make that claim false. A menu item the user chooses to click does not.
+/// This is the only code in the app that opens a network connection. By default it runs
+/// solely when someone picks the menu item. The app's whole claim is that it reads your
+/// library through macOS and sends nothing anywhere, and a background updater quietly
+/// telling a server "this Mac is running iCloud GUI" would make that claim false -- so
+/// the launch check is off until the user turns it on, and even then runs at most once a
+/// week and says nothing unless there is a newer release.
 ///
-/// It also does not install anything. Replacing a running app bundle changes the code
-/// signature macOS has tied the Photos grant to, and getting that wrong means the user
-/// silently loses access to their own library -- for a tool that is only run occasionally,
-/// opening the release page is the better trade.
+/// It also does not install anything. Not because of the Photos grant -- TCC ties that to
+/// the designated requirement (bundle ID and Developer ID team), so a replacement signed
+/// by us keeps it, exactly as a drag-installed disk image does -- but because installing
+/// in place means shipping an updater, a signed feed and a second signing key, and fights
+/// Homebrew for ownership of the bundle. For a tool run occasionally, opening the release
+/// page is the better trade.
 enum Updates {
     /// Reads the release feed of whatever repository About points at, so the two cannot
     /// drift apart.
@@ -63,11 +66,42 @@ enum Updates {
     static func check() {
         Task {
             do {
-                let (tag, page) = try await fetchLatest()
-                present(latest: tag, page: page)
+                let (tag, page, notes) = try await fetchLatest()
+                present(latest: tag, page: page, notes: notes)
             } catch {
                 present(failure: error)
             }
+        }
+    }
+
+    // MARK: - The opt-in launch check
+
+    /// UserDefaults keys. `autoCheckKey` is bound to the menu toggle with @AppStorage.
+    static let autoCheckKey = "checkUpdatesAtLaunch"
+    static let lastCheckKey = "lastUpdateCheck"
+    static let interval: TimeInterval = 7 * 24 * 60 * 60
+
+    /// Due when there has never been a successful check, a week has passed, or the clock
+    /// went backwards (a last-check date in the future would otherwise mute it for good).
+    static func isDue(last: Date?, now: Date) -> Bool {
+        guard let last else { return true }
+        let elapsed = now.timeIntervalSince(last)
+        return elapsed < 0 || elapsed >= interval
+    }
+
+    /// Called when the window appears. Silent unless there is a newer release: an
+    /// "up to date" or "could not check" alert nobody asked for is just noise. Only a
+    /// successful check is recorded, so a launch while offline tries again next launch.
+    @MainActor
+    static func checkIfDue(defaults: UserDefaults = .standard, now: Date = Date()) {
+        guard defaults.bool(forKey: autoCheckKey),
+              isDue(last: defaults.object(forKey: lastCheckKey) as? Date, now: now)
+        else { return }
+        Task {
+            guard let latest = try? await fetchLatest() else { return }
+            defaults.set(now, forKey: lastCheckKey)
+            guard isNewer(latest.tag, than: currentVersion) else { return }
+            present(latest: latest.tag, page: latest.page, notes: latest.notes)
         }
     }
 
@@ -78,12 +112,13 @@ enum Updates {
         Task {
             let report: String
             do {
-                let (tag, page) = try await fetchLatest()
+                let (tag, page, notes) = try await fetchLatest()
                 report = """
                     current: \(currentVersion)
                     latest:  \(tag) -> \(normalise(tag))
                     newer:   \(isNewer(tag, than: currentVersion))
                     page:    \(page)
+                    notes:   \(notes)
                     """
             } catch {
                 report = "failed: \(error.localizedDescription)"
@@ -100,9 +135,23 @@ enum Updates {
     private struct Release: Decodable {
         let tag_name: String
         let html_url: String
+        let body: String?
     }
 
-    static func fetchLatest() async throws -> (tag: String, page: URL) {
+    /// The bold headline lines of a release body -- the one-line summaries ship.sh copies
+    /// out of CHANGELOG.md (`**Year / month folders.**`). The full notes are hard-wrapped
+    /// markdown that reads badly in an alert; the headlines are what someone deciding
+    /// whether to update wants, and the release page is a click away for the rest.
+    static func highlights(_ body: String?) -> [String] {
+        (body ?? "").split(whereSeparator: \.isNewline).compactMap { raw in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.count > 4, line.hasPrefix("**"), line.hasSuffix("**") else { return nil }
+            let inner = line.dropFirst(2).dropLast(2).trimmingCharacters(in: .whitespaces)
+            return inner.isEmpty || inner.contains("**") ? nil : inner
+        }
+    }
+
+    static func fetchLatest() async throws -> (tag: String, page: URL, notes: [String]) {
         guard let api = latestReleaseAPI else { throw Failure.noReleases }
         var request = URLRequest(url: api, timeoutInterval: 15)
         // GitHub rejects API requests with no User-Agent outright.
@@ -120,7 +169,7 @@ enum Updates {
         }
         let release = try JSONDecoder().decode(Release.self, from: data)
         guard let page = releasePage(release.html_url) else { throw Failure.untrustedPage }
-        return (release.tag_name, page)
+        return (release.tag_name, page, highlights(release.body))
     }
 
     enum Failure: LocalizedError {
@@ -144,7 +193,7 @@ enum Updates {
     // MARK: - Alerts
 
     @MainActor
-    private static func present(latest tag: String, page: URL) {
+    private static func present(latest tag: String, page: URL, notes: [String]) {
         let alert = NSAlert()
         if isNewer(tag, than: currentVersion) {
             alert.messageText = "Version \(normalise(tag)) is available"
@@ -161,10 +210,11 @@ enum Updates {
             // Dragging a disk image over a brew-managed copy leaves Homebrew still
             // believing the old version is installed, which `brew upgrade` will not
             // repair, so the brew line goes first for the people it applies to.
+            let whatsNew = notes.isEmpty ? "" : "What's new:\n" + notes.map { "• \($0)" }.joined(separator: "\n") + "\n\n"
             alert.informativeText = """
                 You are running \(currentVersion).
 
-                Installed with Homebrew? Run:
+                \(whatsNew)Installed with Homebrew? Run:
                 brew upgrade --cask dr-tech-ventures/tap/icloud-gui
 
                 Otherwise, releases are published on GitHub as a signed, notarised \

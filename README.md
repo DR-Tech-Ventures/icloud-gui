@@ -90,9 +90,11 @@ cd icloud-gui
 ```
 
 **Check for updates** from the **iCloud GUI ▸ Check for Updates…** menu. It asks GitHub
-for the latest release tag and offers to open the release page — only when you click it,
-never on a timer, and it sends nothing about you or your library. It is the only network
-request the app makes on its own behalf; see [SECURITY.md](SECURITY.md).
+for the latest release tag, lists what is new, and offers to open the release page. To be
+told without asking, turn on **Check for Updates Automatically** in the same menu: the app
+then checks at launch, at most once a week, and only speaks up when there is a newer
+release. It is off by default, and either way nothing about you or your library is sent.
+It is the only network request the app makes on its own behalf; see [SECURITY.md](SECURITY.md).
 
 **Or download a release.** Releases ship as a signed, notarised disk image — open it and
 drag **iCloud GUI** onto the **Applications** shortcut inside. Keeping it in

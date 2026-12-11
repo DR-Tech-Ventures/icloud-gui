@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.8
+
+**Find out about new versions without remembering to look.**
+
+- **Check for Updates Automatically**, a new item in the iCloud GUI menu, checks GitHub
+  when the app opens, at most once a week, and says nothing unless a newer release is
+  out. It is off by default: the app still makes no network request you have not asked
+  for. A launch while offline is simply tried again next launch.
+- **The update alert says what is new.** It lists the headlines from the release notes
+  above the install instructions, so you can decide whether to update without opening
+  the release page.
+
 ## 1.7
 
 **Year / month folders.**

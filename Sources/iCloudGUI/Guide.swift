@@ -104,7 +104,7 @@ struct GuideSheet: View {
             GuideChapter(title: "How it works", items: [
                 GuideItem(symbol: "lock.open",
                           title: "Your Apple ID password is never used",
-                          body: "There is no login here. macOS is already signed into iCloud, so the app asks the system for access to your Photos library and reads it through Apple's own framework. Nothing is typed, stored, or sent anywhere.\n\nThe app makes no network connections of its own, with one exception you control: Check for Updates in the iCloud GUI menu asks GitHub for the latest version number. It runs only when you click it, and sends nothing about you or your library."),
+                          body: "There is no login here. macOS is already signed into iCloud, so the app asks the system for access to your Photos library and reads it through Apple's own framework. Nothing is typed, stored, or sent anywhere.\n\nThe app makes no network connections of its own, with one exception you control: Check for Updates in the iCloud GUI menu asks GitHub for the latest version number. It runs when you click it, or once a week at launch if you turn on Check for Updates Automatically (off by default), and sends nothing about you or your library."),
                 GuideItem(symbol: "checkmark.shield",
                           title: "Advanced Data Protection can stay on",
                           body: "Two-factor authentication is a non-issue too. Tools that use the unofficial iCloud web API require you to disable Advanced Data Protection; this one does not."),
