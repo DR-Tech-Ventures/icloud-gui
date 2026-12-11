@@ -1,13 +1,6 @@
 # Changelog
 
-## 1.8.1
-
-- **A destination folder that is not there is called that.** If the saved folder is
-  missing -- the drive is unplugged, mounted under another name, or the app is used on a
-  different Mac -- Download now says the folder isn't there and to reconnect the drive or
-  choose it again, instead of *the file ".icloudgui-write-test-…" doesn't exist*.
-
-## 1.8
+## 1.7.1
 
 **Find out about new versions without remembering to look.**
 
@@ -18,6 +11,13 @@
 - **The update alert says what is new.** It lists the headlines from the release notes
   above the install instructions, so you can decide whether to update without opening
   the release page.
+
+**A missing destination folder is called that.**
+
+- **Download says when the saved folder is missing.** If the saved folder is
+  missing -- the drive is unplugged, mounted under another name, or the app is used on a
+  different Mac -- Download now says the folder isn't there and to reconnect the drive or
+  choose it again, instead of *the file ".icloudgui-write-test-…" doesn't exist*.
 
 ## 1.7
 
