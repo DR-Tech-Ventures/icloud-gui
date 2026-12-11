@@ -24,6 +24,11 @@ cd "$(dirname "$0")"
 TAP_DIR="${TAP_DIR:-$(cd .. && pwd)/homebrew-tap}"
 CASK_REL="Casks/icloud-gui.rb"
 DMG="build/iCloud-GUI.dmg"
+# The cask downloads this copy instead of $DMG. Same bytes, same sha256, but GitHub
+# counts downloads per file, so its download_count is Homebrew installs and $DMG's is
+# everyone else. Homebrew publishes no install analytics for a third-party tap, so this
+# is the only way to tell the two apart. The analytics dashboard reads it by this name.
+BREW_DMG="build/iCloud-GUI-brew.dmg"
 
 PUBLISH_ONLY=0
 DRY_RUN=0
@@ -174,7 +179,7 @@ if [ "$DRY_RUN" = 1 ]; then
     echo
     echo "Would publish: v$VERSION  (title: iCloud GUI $VERSION)"
     echo "Would tag:     ${TARGET_SHA:0:8} -- the commit this checkout is on"
-    echo "Would attach:  $DMG"
+    echo "Would attach:  $DMG and $BREW_DMG (same bytes)"
     echo "Would set cask version/sha256 in $CASK_REL and push to $(git -C "$TAP_DIR" remote get-url origin)"
     echo
     echo "--- release notes ---"
@@ -222,13 +227,15 @@ else
 fi
 [ -f "$DMG" ] || die "release.sh did not leave a disk image at $DMG."
 
+cp "$DMG" "$BREW_DMG"
+
 # --- Publish ----------------------------------------------------------------
 # --target pins the tag to the commit verified in preflight, rather than letting gh take
 # whatever origin/main points at now. This is the step that makes the version real.
 say "Creating GitHub release v$VERSION"
 NOTES_FILE="$(mktemp)"; trap 'rm -f "$NOTES_FILE"' EXIT
 printf '%s\n' "$NOTES" > "$NOTES_FILE"
-gh release create "v$VERSION" "$DMG" \
+gh release create "v$VERSION" "$DMG" "$BREW_DMG" \
    --repo DR-Tech-Ventures/icloud-gui \
    --target "$TARGET_SHA" \
    --title "iCloud GUI $VERSION" \

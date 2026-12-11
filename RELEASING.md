@@ -136,7 +136,10 @@ A release lands in three places, and `ship.sh` does all three from one command:
 
 1. **This repository.** Runs `release.sh` (sign, notarise, staple, package, notarise the
    disk image), then `gh release create` — which is also what creates the `v$VERSION`
-   tag — attaching `build/iCloud-GUI.dmg`.
+   tag — attaching `build/iCloud-GUI.dmg` and an identical copy, `iCloud-GUI-brew.dmg`.
+   The cask downloads the copy, so GitHub's per-file download count separates Homebrew
+   installs from direct downloads. Homebrew publishes no install analytics for a
+   third-party tap, so this is the only place that number exists.
 2. **The Homebrew tap.** Rewrites `version` and `sha256` in
    `Casks/icloud-gui.rb`, commits and pushes. The hash is taken from the disk image just
    notarised rather than from a re-download of the published one: same bytes, and the
