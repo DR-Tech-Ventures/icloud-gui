@@ -208,11 +208,12 @@ Files land as `Destination/YYYY/YYYY-MM-DD/IMG_1234.HEIC`.
 
 ## Folder layout
 
-Three options, all in the **File Options** menu in the toolbar:
+Four options, all in the **File Options** menu in the toolbar:
 
 | Option | Result |
 |---|---|
 | **Date folders** (default) | `2024/2024-03-15/IMG_1234.HEIC` |
+| **Year / month folders** | `2024/03/IMG_1234.HEIC` — no day level; months zero-padded so they sort in order everywhere |
 | **One folder** | `IMG_1234.HEIC` — everything side by side |
 | **Album folders** | `Albums/Summer Trip/IMG_1234.HEIC` |
 

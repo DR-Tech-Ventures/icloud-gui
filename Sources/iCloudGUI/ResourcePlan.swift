@@ -126,6 +126,7 @@ func applySuffix(_ filename: String, _ suffix: String) -> String {
 /// How downloaded files are arranged inside the destination.
 enum FolderLayout: String, CaseIterable, Identifiable {
     case dateFolders   // 2024/2024-03-15/IMG_1234.HEIC
+    case monthFolders  // 2024/03/IMG_1234.HEIC
     case flat          // IMG_1234.HEIC
     case albumFolders  // Albums/Summer Trip/IMG_1234.HEIC
 
@@ -133,6 +134,7 @@ enum FolderLayout: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .dateFolders: return "Date folders"
+        case .monthFolders: return "Year / month folders"
         case .flat: return "One folder"
         case .albumFolders: return "Album folders"
         }
@@ -216,6 +218,16 @@ private let filePrefixFormatter: DateFormatter = {
     return f
 }()
 
+/// Months are zero-padded so "09" sorts before "10" everywhere, not only in Finder,
+/// which sorts numbers naturally -- NAS file browsers and `ls` compare text.
+private let monthFolderFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "yyyy/MM"
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = .current
+    return f
+}()
+
 private let folderFormatter: DateFormatter = {
     let f = DateFormatter()
     f.dateFormat = "yyyy/yyyy-MM-dd"
@@ -255,6 +267,9 @@ func relativePath(creationDate: Date?,
         return name
     case .dateFolders:
         return dateFoldered()
+    case .monthFolders:
+        let folder = creationDate.map(monthFolderFormatter.string(from:)) ?? "Undated"
+        return "\(folder)/\(name)"
     case .albumFolders:
         switch unfiled {
         case .dateFolders: return dateFoldered()

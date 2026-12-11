@@ -1,6 +1,15 @@
 # Changelog
 
-## 1.6.1
+## 1.7
+
+**Year / month folders.**
+
+- **A new layout, Year / month folders**, files photos as `2026/12/IMG_1234.HEIC`: a
+  folder per year with a folder per month inside it, and no day level. Months are
+  zero-padded (`09`, not `9`) so they sort in order in NAS file browsers and the
+  Terminal, not only in Finder. Pick it from **File Options → Organise into**. As with the
+  other layouts, switching affects new downloads only; files already saved stay where
+  they are and are not fetched again.
 
 **A drive the Mac cannot write to is caught before the run, not hours into it.**
 

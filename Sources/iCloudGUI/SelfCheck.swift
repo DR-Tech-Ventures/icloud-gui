@@ -68,6 +68,15 @@ enum SelfCheck {
                             role: .primary, layout: .dateFolders) == "Undated/x.jpg",
                "nil date -> Undated")
 
+        // Year / month: no day folder, month zero-padded so September sorts before October.
+        let month = relativePath(creationDate: date, filename: "IMG_1.HEIC",
+                                 role: .primary, layout: .monthFolders)
+        expect(month == "2024/03/IMG_1.HEIC", "year/month foldered, got \(month)")
+        expect(relativePath(creationDate: nil, filename: "x.jpg",
+                            role: .primary, layout: .monthFolders) == "Undated/x.jpg",
+               "month layout, nil date -> Undated")
+        expect(!FolderLayout.monthFolders.needsAlbumIndex, "month layout needs no album index")
+
         // Flat layout: no folders at all, and the role suffix still applies.
         expect(relativePath(creationDate: date, filename: "IMG_1.HEIC",
                             role: .primary, layout: .flat) == "IMG_1.HEIC",
