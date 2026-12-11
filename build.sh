@@ -110,8 +110,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 ${ICON_NAME}
     <key>CFBundleIdentifier</key>        <string>${BUNDLE_ID}</string>
     <key>CFBundlePackageType</key>       <string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.8</string>
-    <key>CFBundleVersion</key>           <string>12</string>
+    <key>CFBundleShortVersionString</key><string>1.8.1</string>
+    <key>CFBundleVersion</key>           <string>13</string>
     <key>LSMinimumSystemVersion</key>    <string>${MIN_VERSION}</string>
     <key>NSHighResolutionCapable</key>   <true/>
     <key>NSHumanReadableCopyright</key>

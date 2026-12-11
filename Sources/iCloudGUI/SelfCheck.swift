@@ -291,6 +291,10 @@ enum SelfCheck {
         try? fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
         expect(destinationWriteProblem(at: root) != nil, "an unwritable folder is refused")
 
+        let missing = root.appendingPathComponent("unplugged")
+        expect(destinationWriteProblem(at: missing)?.contains("isn't there") == true,
+               "a missing folder is named as missing, not as a failed test file")
+
         expect(describeReadOnly(volume: "Easystore", format: "Windows NT File System (NTFS)")
                    .contains("NTFS"), "an NTFS drive is named as one")
         expect(!describeReadOnly(volume: "Card", format: "MS-DOS (FAT32)").contains("NTFS"),
