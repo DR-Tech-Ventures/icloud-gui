@@ -42,8 +42,10 @@ struct DownloadFailure: Identifiable {
 /// ponytail: strikes are counted without looking at what the error was, so a run where
 /// every asset genuinely fails pays the waits too -- under two minutes spread across a
 /// whole run, against having to know which of PhotoKit's error codes mean "offline".
-/// Ceiling: it cannot tell a vanished network from a vanished destination folder.
-/// Upgrade path: classify the error and only count the connectivity ones.
+/// The one class sorted out before it gets here is the destination refusing writes
+/// (`isDestinationError`), which ends the run instead. Ceiling: anything else that
+/// fails every asset still reads as a connection problem. Upgrade path: classify the
+/// connectivity errors and count only those.
 actor DownloadGate {
     /// One corrupt asset fails on its own merits and must not stall the run; three in a
     /// row means something shared has broken.
@@ -100,6 +102,81 @@ actor DownloadGate {
     }
 }
 
+// MARK: - Can the destination be written at all?
+
+/// Why nothing can be saved to `url`, or nil when it can.
+///
+/// Asked before a run rather than learned from it: a destination that refuses every
+/// write otherwise fails every asset, and the gate -- which cannot see the cause --
+/// reads three failures in a row as a lost connection and says so. That is how a Windows
+/// drive spent hours "waiting for the connection" with nothing reaching it. The test
+/// file catches what the read-only flag does not: a folder the app has no permission
+/// for, a share mounted read-only on the server side.
+func destinationWriteProblem(at url: URL) -> String? {
+    if let readOnly = readOnlyProblem(at: url) { return readOnly }
+    let name = (try? url.resourceValues(forKeys: [.volumeLocalizedNameKey]))?
+        .volumeLocalizedName ?? url.lastPathComponent
+    let probe = url.appendingPathComponent(".icloudgui-write-test-\(UUID().uuidString)")
+    do {
+        try Data().write(to: probe)
+        try? FileManager.default.removeItem(at: probe)
+        return nil
+    } catch {
+        return "Can't save to \(name): \(error.localizedDescription)"
+    }
+}
+
+/// The read-only half of that, with no test file: cheap enough for the status bar to
+/// ask on every redraw, so the warning is there when the destination is picked rather
+/// than when Download is clicked.
+func readOnlyProblem(at url: URL) -> String? {
+    let values = try? url.resourceValues(forKeys: [.volumeIsReadOnlyKey,
+                                                   .volumeLocalizedNameKey,
+                                                   .volumeLocalizedFormatDescriptionKey])
+    guard values?.volumeIsReadOnly == true else { return nil }
+    return describeReadOnly(volume: values?.volumeLocalizedName ?? url.lastPathComponent,
+                            format: values?.volumeLocalizedFormatDescription)
+}
+
+/// The read-only message, apart from the filesystem lookup so it can be checked.
+/// NTFS gets named outright: it is what a drive bought for Windows ships as, macOS
+/// mounts it read-only, and the reader cannot be expected to know either fact.
+func describeReadOnly(volume: String, format: String?) -> String {
+    guard let format, format.localizedCaseInsensitiveContains("NTFS") else {
+        return "\(volume) is read-only, so nothing can be saved to it."
+    }
+    return "\(volume) is a Windows (NTFS) drive, which macOS can read but not write to. "
+        + "Erase it as APFS in Disk Utility to use it here."
+}
+
+/// True for errors that come from saving to the destination rather than from fetching
+/// out of iCloud: read-only, no permission, out of space.
+///
+/// These are kept away from the gate. Waiting does not fix any of them, and counted as
+/// strikes they would show as "waiting for the connection" -- naming the wrong cause,
+/// on a run that will never get anywhere. Checks wrapped errors too, in case PhotoKit
+/// reports a failed write to its target file as an error of its own around the cause.
+func isDestinationError(_ error: Error) -> Bool {
+    let ns = error as NSError
+    switch ns.domain {
+    case NSCocoaErrorDomain:
+        if [NSFileWriteNoPermissionError, NSFileWriteVolumeReadOnlyError,
+            NSFileWriteOutOfSpaceError].contains(ns.code) { return true }
+    case NSPOSIXErrorDomain:
+        if [EROFS, EACCES, EPERM, ENOSPC, EDQUOT].contains(Int32(ns.code)) { return true }
+    default:
+        break
+    }
+    guard let underlying = ns.userInfo[NSUnderlyingErrorKey] as? Error else { return false }
+    return isDestinationError(underlying)
+}
+
+/// A save to the destination failed in a way waiting will not fix. Ends the run.
+struct DestinationUnwritable: LocalizedError {
+    let underlying: Error
+    var errorDescription: String? { underlying.localizedDescription }
+}
+
 @MainActor
 final class Downloader: ObservableObject {
     @Published private(set) var progress = DownloadProgress()
@@ -136,6 +213,12 @@ final class Downloader: ObservableObject {
                writeFinderTags: Bool) {
         cancel()
         failures = []
+        // Before anything is created there: a destination that takes no writes would
+        // otherwise fail every asset and read as a lost connection for hours.
+        if let problem = destinationWriteProblem(at: destination) {
+            progress = DownloadProgress(finishedMessage: problem)
+            return
+        }
         progress = DownloadProgress(total: assets.count, isRunning: true)
         ledger = DownloadLedger(destination: destination)
         log = RunLog(destination: destination)
@@ -219,7 +302,9 @@ final class Downloader: ObservableObject {
         }
 
         // Bounded concurrency: keep `maxConcurrent` asset downloads in flight.
-        await withTaskGroup(of: AssetOutcome.self) { group in
+        // Returns why the run stopped early, when the destination stopped taking writes.
+        let stopReason = await withTaskGroup(of: AssetOutcome.self,
+                                             returning: String?.self) { group in
             var next = 0
             var inFlight = 0
             // Bound once here rather than capturing self inside each child task,
@@ -252,22 +337,31 @@ final class Downloader: ObservableObject {
 
             for _ in 0..<maxConcurrent { addTask() }
 
+            var stop: String?
             while inFlight > 0, let outcome = await group.next() {
                 inFlight -= 1
                 apply(outcome)
+                // Every asset after this would fail the same way: stop and say why.
+                if let problem = outcome.destinationProblem { stop = problem; break }
                 if Task.isCancelled { break }
                 addTask()
             }
             group.cancelAll()
+            return stop
         }
 
         ledger?.flush()
         progress.isRunning = false
         progress.isPaused = false
         progress.currentFileFraction = nil
-        progress.finishedMessage = Task.isCancelled
-            ? "Cancelled after \(progress.completed) item\(progress.completed == 1 ? "" : "s")."
-            : summary()
+        if let stopReason {
+            let volume = volumeSpace(at: destination)?.name ?? destination.lastPathComponent
+            progress.finishedMessage = "Stopped — can't save to \(volume): \(stopReason) " + summary()
+        } else {
+            progress.finishedMessage = Task.isCancelled
+                ? "Cancelled after \(progress.completed) item\(progress.completed == 1 ? "" : "s")."
+                : summary()
+        }
         // Tagging failing quietly is how a broken feature shipped; say so either way.
         if writeFinderTags {
             log?.note("Finder tags written on \(tagsWritten) of \(tagsRequested) files")
@@ -344,6 +438,8 @@ final class Downloader: ObservableObject {
         var lastFilename: String?
         var tagsRequested = 0
         var tagsWritten = 0
+        /// Set when a save to the destination failed in a way that ends the run.
+        var destinationProblem: String?
     }
 
     private nonisolated static func download(
@@ -421,6 +517,10 @@ final class Downloader: ObservableObject {
                         DownloadFailure(filename: name,
                                         assetID: asset.localIdentifier,
                                         reason: error.localizedDescription))
+                    if error is DestinationUnwritable {
+                        outcome.destinationProblem = error.localizedDescription
+                        return outcome
+                    }
                     continue   // nothing on disk to mirror from
                 }
             }
@@ -441,6 +541,10 @@ final class Downloader: ObservableObject {
                         DownloadFailure(filename: (relative as NSString).lastPathComponent,
                                         assetID: asset.localIdentifier,
                                         reason: error.localizedDescription))
+                    if isDestinationError(error) {
+                        outcome.destinationProblem = error.localizedDescription
+                        return outcome
+                    }
                 }
             }
         }
@@ -528,6 +632,8 @@ final class Downloader: ObservableObject {
                 await gate.succeeded()
                 return result
             } catch {
+                // Not a strike: waiting does not make a full or read-only disk writable.
+                if isDestinationError(error) { throw DestinationUnwritable(underlying: error) }
                 lastError = error
                 await gate.failed()
             }

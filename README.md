@@ -208,11 +208,12 @@ Files land as `Destination/YYYY/YYYY-MM-DD/IMG_1234.HEIC`.
 
 ## Folder layout
 
-Three options, all in the **File Options** menu in the toolbar:
+Four options, all in the **File Options** menu in the toolbar:
 
 | Option | Result |
 |---|---|
 | **Date folders** (default) | `2024/2024-03-15/IMG_1234.HEIC` |
+| **Year / month folders** | `2024/03/IMG_1234.HEIC` — no day level; months zero-padded so they sort in order everywhere |
 | **One folder** | `IMG_1234.HEIC` — everything side by side |
 | **Album folders** | `Albums/Summer Trip/IMG_1234.HEIC` |
 
@@ -581,6 +582,20 @@ If the total does not fit, point the destination at your NAS rather than the hom
 Running out mid-run is not destructive — completed files stay valid and **Only download
 what is missing** picks up exactly where it stopped — but it wastes hours.
 
+### A USB drive bought for Windows will not work as it comes
+
+Many external drives (WD Easystore, Elements, Seagate Expansion) ship formatted
+**NTFS**, which macOS reads but cannot write. The app checks before a run starts: a
+read-only destination shows **can't save here** in red in the bar, and Download stops
+with the reason rather than starting. Erase the drive as **APFS** in Disk Utility to use
+it — that deletes everything on it, so copy anything you need off first. APFS is also
+what makes the album-folders layout cost one copy of a photo rather than one per album,
+because it supports hardlinks and exFAT does not.
+
+If the destination stops taking writes part-way through — the disk fills, or is
+unplugged — the run stops and says so, rather than retrying as if the connection had
+dropped.
+
 ## The Mac stays awake while downloading
 
 A 200 GB run takes hours, and idle sleep would stall every transfer. The app holds an
@@ -607,6 +622,8 @@ Attempts are not spent while the Mac is asleep — the process is suspended, so 
 — which leaves all five for the gap that is actually visible to the app: the few seconds
 Wi-Fi takes to reassociate after waking. The same gate covers a dropped Wi-Fi link or
 iCloud throttling, which from inside a transfer look no different from a sleep.
+Failures saving to the destination are the exception: a full or read-only disk does not
+get better by waiting, so it stops the run with its real error instead of pausing.
 
 ### The app tells you when you are on battery
 

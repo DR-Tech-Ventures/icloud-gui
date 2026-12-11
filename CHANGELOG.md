@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.7
+
+**Year / month folders.**
+
+- **A new layout, Year / month folders**, files photos as `2026/12/IMG_1234.HEIC`: a
+  folder per year with a folder per month inside it, and no day level. Months are
+  zero-padded (`09`, not `9`) so they sort in order in NAS file browsers and the
+  Terminal, not only in Finder. Pick it from **File Options → Organise into**. As with the
+  other layouts, switching affects new downloads only; files already saved stay where
+  they are and are not fetched again.
+
+**A drive the Mac cannot write to is caught before the run, not hours into it.**
+
+- **Download checks the destination first.** A drive bought for Windows is usually
+  NTFS, which macOS reads but cannot write. Before, every file failed to save, the run
+  read three failures in a row as a lost connection, and the status bar sat on *Paused —
+  waiting for the connection* with nothing ever reaching the drive. Now the run does not
+  start: it says the drive is NTFS and that erasing it as APFS in Disk Utility fixes it.
+  The same check catches a folder the app has no permission to write to.
+- **The bar warns as soon as the destination is picked.** A read-only destination shows
+  *can't save here* in red beside the free-space figure.
+- **Save errors are no longer mistaken for a dropped connection.** A disk that fills up or
+  is unplugged mid-run stops the run with the real error, instead of pausing and
+  retrying for as long as the run lasts.
+
 ## 1.6
 
 **A run survives the laptop going to sleep.**

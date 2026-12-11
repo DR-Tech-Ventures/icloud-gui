@@ -68,6 +68,15 @@ enum SelfCheck {
                             role: .primary, layout: .dateFolders) == "Undated/x.jpg",
                "nil date -> Undated")
 
+        // Year / month: no day folder, month zero-padded so September sorts before October.
+        let month = relativePath(creationDate: date, filename: "IMG_1.HEIC",
+                                 role: .primary, layout: .monthFolders)
+        expect(month == "2024/03/IMG_1.HEIC", "year/month foldered, got \(month)")
+        expect(relativePath(creationDate: nil, filename: "x.jpg",
+                            role: .primary, layout: .monthFolders) == "Undated/x.jpg",
+               "month layout, nil date -> Undated")
+        expect(!FolderLayout.monthFolders.needsAlbumIndex, "month layout needs no album index")
+
         // Flat layout: no folders at all, and the role suffix still applies.
         expect(relativePath(creationDate: date, filename: "IMG_1.HEIC",
                             role: .primary, layout: .flat) == "IMG_1.HEIC",
@@ -99,6 +108,7 @@ enum SelfCheck {
         checkScanner()
         checkGrouping()
         checkDownloadGate()
+        checkDestinationWritable()
         checkPower()
 
         print("\nself-check: all \(passed) assertions passed")
@@ -261,6 +271,42 @@ enum SelfCheck {
     /// The album layout's one expensive claim: a photo in five albums costs one photo's
     /// worth of disk. If this ever quietly becomes five copies, a 200 GB library turns
     /// into a full volume, so it is worth a real file on a real filesystem.
+    /// A destination that takes no writes must be caught before a run and its errors
+    /// kept out of the gate -- otherwise it reads as a lost connection for hours.
+    private static func checkDestinationWritable() {
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("icg-writable-\(UUID().uuidString)")
+        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+            try? fm.removeItem(at: root)
+        }
+
+        expect(destinationWriteProblem(at: root) == nil, "a writable folder passes")
+        expect((try? fm.contentsOfDirectory(atPath: root.path))?.isEmpty == true,
+               "the write test leaves nothing behind")
+
+        // A folder the app cannot write to stands in for a drive it cannot write to.
+        try? fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+        expect(destinationWriteProblem(at: root) != nil, "an unwritable folder is refused")
+
+        expect(describeReadOnly(volume: "Easystore", format: "Windows NT File System (NTFS)")
+                   .contains("NTFS"), "an NTFS drive is named as one")
+        expect(!describeReadOnly(volume: "Card", format: "MS-DOS (FAT32)").contains("NTFS"),
+               "a read-only drive that is not NTFS is not blamed on NTFS")
+
+        let readOnly = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteVolumeReadOnlyError)
+        let full = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+        let wrapped = NSError(domain: "PHPhotosErrorDomain", code: -1,
+                              userInfo: [NSUnderlyingErrorKey: readOnly])
+        let offline = NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet)
+        expect(isDestinationError(readOnly), "read-only volume is a destination error")
+        expect(isDestinationError(full), "disk full is a destination error")
+        expect(isDestinationError(wrapped), "a wrapped write error is still one")
+        expect(!isDestinationError(offline), "being offline is not -- that one waits")
+    }
+
     private static func checkMirror() {
         let fm = FileManager.default
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
