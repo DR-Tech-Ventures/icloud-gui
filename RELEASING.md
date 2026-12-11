@@ -140,8 +140,9 @@ A release lands in three places, and `ship.sh` does all three from one command:
    The cask downloads the copy, so GitHub's per-file download count separates Homebrew
    installs from direct downloads. Homebrew publishes no install analytics for a
    third-party tap, so this is the only place that number exists.
-2. **The Homebrew tap.** Rewrites `version` and `sha256` in
-   `Casks/icloud-gui.rb`, commits and pushes. The hash is taken from the disk image just
+2. **The Homebrew tap.** Fast-forwards the tap checkout to `origin/main` (cask changes
+   land there by pull request, so a local clone falls behind), rewrites `version` and
+   `sha256` in `Casks/icloud-gui.rb`, commits and pushes. The hash is taken from the disk image just
    notarised rather than from a re-download of the published one: same bytes, and the
    cask cannot end up describing an artifact we never built.
 3. **The website — nothing to do.** `app/lib/release.ts` on the marketing site reads the
@@ -154,7 +155,7 @@ described in one place rather than typed a second time into a `gh` command.
 
 Everything is checked before the first round trip to Apple — on `main`, clean tree, in
 sync with `origin`, version not already tagged, `CFBundleVersion` moved since the last
-release tag, changelog section present, tap checkout present and clean. Finding a missing changelog section after notarisation wastes several
+release tag, changelog section present, tap checkout present, clean, and with no commits missing from `origin/main`. Finding a missing changelog section after notarisation wastes several
 minutes, so it is found first.
 
 ```bash

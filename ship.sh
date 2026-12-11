@@ -166,6 +166,14 @@ TAP_BRANCH="$(git -C "$TAP_DIR" rev-parse --abbrev-ref HEAD)"
 [ "$TAP_BRANCH" = "main" ] \
     || die "The tap checkout is on '$TAP_BRANCH', not main. A cask bump pushed from
 anywhere else is invisible to everyone running brew."
+# Checked before the build, so a tap that cannot be brought up to date stops the run
+# here rather than after the release is already public. Only fetched: a dry run must
+# not move the checkout. The fast-forward itself happens just before the bump.
+git -C "$TAP_DIR" fetch -q origin main \
+    || die "Could not fetch the tap from $(git -C "$TAP_DIR" remote get-url origin)."
+[ -z "$(git -C "$TAP_DIR" rev-list origin/main..HEAD)" ] \
+    || die "The tap checkout has commits that are not on origin/main. Push or drop them
+first -- the cask bump has to fast-forward onto origin/main."
 say "Tap: $TAP_DIR"
 
 if [ "$DRY_RUN" = 1 ]; then
@@ -250,6 +258,12 @@ gh release create "v$VERSION" "$DMG" "$BREW_DMG" \
 # artifact we never built.
 SHA="$(shasum -a 256 "$DMG" | cut -d' ' -f1)"
 say "Bumping the cask to $VERSION ($SHA)"
+# The tap moves on its own (cask changes land there by pull request), and a checkout
+# that last pulled weeks ago had its push rejected after the release was already out.
+# Fast-forward first; the preflight above made sure that is always possible.
+git -C "$TAP_DIR" pull -q --ff-only origin main \
+    || die "Could not fast-forward the tap. The release is published; fix the tap, then
+update the version and sha256 in the cask by hand."
 bump_cask "$CASK" "$VERSION" "$SHA"
 git -C "$TAP_DIR" add "$CASK_REL"
 git -C "$TAP_DIR" commit -q -m "icloud-gui $VERSION"
