@@ -133,7 +133,7 @@ There are diagnostic flags for the parts that need a real library. They print to
 | `--size` | Estimated size of a full backup. |
 | `--power` | Battery or adapter, charge, time left, and the line the status bar would show. |
 | `--updates` | The update check, without the menu item: the request, GitHub's response shape and the version comparison. |
-| `--shot 1280x840` | Captures the window to `/tmp/icg-shot.png`. Needs the Screen Recording permission. |
+| `--shot 1340x840` | Captures the window to `/tmp/icg-shot.png`. Needs the Screen Recording permission. |
 | `--demo` | Generic album names and generated tiles, for screenshots. |
 | `--album <name>` | Select an album before capturing. |
 | `--group day\|month\|year` | Set the grid grouping before capturing. |
@@ -144,7 +144,7 @@ people give to their children, relatives and holidays. Demo mode substitutes bot
 leaving the interface, layout and live scan output real.
 
 ```bash
-open "build/iCloud GUI.app" --args --demo --shot 1280x840 --album "All Photos" --group month
+open "build/iCloud GUI.app" --args --demo --shot 1340x840 --album "All Photos" --group month
 ```
 
 `--shot` captures through ScreenCaptureKit, which **needs the Screen Recording
@@ -163,7 +163,7 @@ moved to macOS 26 -- where that call is not deprecated but unavailable.
 `--shot` waits for the window to appear rather than sleeping a fixed number of seconds,
 so a slow launch no longer produces a missing file and an unexplained exit code.
 
-Keep captures at or above the 1180pt minimum window width — narrower and macOS folds the
+Keep captures at or above the 1240pt minimum window width — narrower and macOS folds the
 toolbar's trailing items, Download included, behind a `»` overflow menu.
 
 Run them like this:

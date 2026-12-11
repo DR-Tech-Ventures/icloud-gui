@@ -32,7 +32,7 @@ struct ContentView: View {
                 PermissionView(status: store.status) { await store.requestAccess() }
             }
         }
-        .frame(minWidth: 1180, minHeight: 700)
+        .frame(minWidth: 1240, minHeight: 700)
         .task {
             // Let the window get on screen before the library work starts. Loading a
             // 35,000-asset library is most of a second of PhotoKit queries on the main
@@ -161,7 +161,11 @@ struct ContentView: View {
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 220, ideal: 260)
+            // The minimum is what the sidebar actually gets on a smaller screen: the
+            // window's own minimum leaves the toolbar no slack, so SwiftUI holds the
+            // sidebar at `min` and ignores `ideal`. 220 truncated smart and user album
+            // names next to their counts; 280 fits them.
+            .navigationSplitViewColumnWidth(min: 280, ideal: 300)
             .searchable(text: $store.albumFilter, placement: .sidebar, prompt: "Filter albums")
         } detail: {
             VStack(spacing: 0) {

@@ -25,11 +25,11 @@ struct iCloudGUIApp: App {
             ContentView()
                 .task { Updates.checkIfDue() }
         }
-        // Comfortably above ContentView's 1180pt minimum, which is itself set by what
+        // Comfortably above ContentView's 1240pt minimum, which is itself set by what
         // the toolbar needs: narrower than that and SwiftUI folds trailing items into
         // the "»" overflow menu, Download first. This is the size the window opens at
         // the first time; after that macOS restores whatever the user left.
-        .defaultSize(width: 1280, height: 840)
+        .defaultSize(width: 1340, height: 840)
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {}
