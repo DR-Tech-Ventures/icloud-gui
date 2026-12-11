@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.2
+
+**Album names fit in the sidebar.**
+
+- **The sidebar opens wide enough to read album names**, including smart albums, on
+  smaller screens. It used to start at its narrowest, which cut names off beside their
+  counts. The window's minimum width grows by the same amount so the toolbar keeps
+  every button.
+
 ## 1.7.1
 
 **Find out about new versions without remembering to look.**

@@ -9,7 +9,7 @@ import ScreenCaptureKit
 /// tree, which cannot see Liquid Glass surfaces -- the sidebar and toolbar come out
 /// blank -- and says so on stderr rather than quietly writing a broken image.
 ///
-/// Usage:  open "build/iCloud GUI.app" --args --shot 1280x840
+/// Usage:  open "build/iCloud GUI.app" --args --shot 1340x840
 extension Notification.Name {
     static let selectAlbumForShot = Notification.Name("com.local.icloudgui.selectAlbumForShot")
     static let setGroupingForShot = Notification.Name("com.local.icloudgui.setGroupingForShot")
