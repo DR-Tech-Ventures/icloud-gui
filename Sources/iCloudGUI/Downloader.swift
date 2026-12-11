@@ -113,6 +113,16 @@ actor DownloadGate {
 /// file catches what the read-only flag does not: a folder the app has no permission
 /// for, a share mounted read-only on the server side.
 func destinationWriteProblem(at url: URL) -> String? {
+    // The path is restored from a saved string, so on another Mac -- or with the drive
+    // unplugged, or mounted as "easystore 1" -- it can name a folder that is not there.
+    // Without this the probe fails with "the file .icloudgui-write-test-... doesn't
+    // exist", which names our test file instead of the missing folder.
+    var isFolder: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder),
+          isFolder.boolValue else {
+        return "\(url.path) isn't there. If it's on an external drive, check the drive is "
+            + "connected; otherwise choose the destination folder again."
+    }
     if let readOnly = readOnlyProblem(at: url) { return readOnly }
     let name = (try? url.resourceValues(forKeys: [.volumeLocalizedNameKey]))?
         .volumeLocalizedName ?? url.lastPathComponent
