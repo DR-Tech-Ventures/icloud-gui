@@ -470,6 +470,13 @@ struct ContentView: View {
             Text("· \(store.arrivedSinceOpen) arrived since opening")
                 .font(.callout).foregroundStyle(.secondary).lineLimit(1)
         }
+        if let root = dest.url, let readOnly = readOnlyProblem(at: root) {
+            // Ahead of the space figure: free space on a disk that takes no writes is
+            // beside the point, and Download would only stop to say this anyway.
+            Text("· can't save here")
+                .font(.callout).foregroundStyle(.red).fixedSize()
+                .help(readOnly)
+        }
         if let root = dest.url, let volume = volumeSpace(at: root) {
             // A known shortfall beats a fixed threshold: 25 GB free is ample for a 3 GB
             // run and hopeless for a 200 GB one. Measured against the selection, so
