@@ -31,15 +31,17 @@ jobs:
     # compile Sources/ at all: PHAssetResource.filename and .dataSize are not in the 26
     # SDK, so macos-26 would now fail outright rather than quietly differ.
     #
-    # What this closes is the major-version gap. The image's default is Xcode 27.1 while
-    # a release machine may be on 27.2, so a point release can still differ -- pin
-    # DEVELOPER_DIR here if that ever matters. It is not the same class of problem: a
-    # 26-vs-27 SDK decides whether an API exists at all.
+    # The label only settles the major version: the image carries several 27.x releases
+    # and defaults to an older one (27.1, with the 27.0 SDK, when this was written).
+    # DEVELOPER_DIR selects the Xcode the release Mac uses, so the point release matches.
     #
-    # Worth knowing: actions/runner-images marks xcode-27 a public preview, so some
-    # software on it can be unstable and capacity may queue. That is the accepted cost of
-    # having CI test what releases actually ship.
+    # Nothing bumps this pin -- Dependabot does not know about it. Move it when the
+    # release Mac updates Xcode, once the image lists that version:
+    # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
+    # If the image ever drops this version, the first swift command fails outright.
     runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
       # v4 runs on Node 20, which GitHub now forces onto Node 24 with a deprecation
       # warning. v5 through v7 all declare node24; v7 is current and changes nothing we

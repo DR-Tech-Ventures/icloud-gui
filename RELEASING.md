@@ -295,6 +295,8 @@ Through a pull request, with CI green:
 - [ ] `./run.sh --self-check` passes
 - [ ] `CFBundleShortVersionString` and `CFBundleVersion` bumped in `build.sh`
 - [ ] A `## <version>` section added to `CHANGELOG.md` — this becomes the release notes
+- [ ] If this Mac's Xcode was updated: `DEVELOPER_DIR` in `.github/workflows/ci.yml` names
+      the same version
 - [ ] If the minimum macOS moved: `depends_on macos:` in the cask, and the three
       requirement strings on the product page
 
